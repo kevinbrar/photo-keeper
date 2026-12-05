@@ -547,6 +547,25 @@ pub fn mirror(
         }
     }
 
+    // A photo the library has lost is in no list of files to copy, yet the
+    // library still says it was imported.
+    if !mirrored.stopped && !mirrored.full {
+        let present: std::collections::HashSet<&str> =
+            source.iter().map(|item| item.path.as_str()).collect();
+        let mut missing: Vec<&String> = known
+            .keys()
+            .filter(|path| !present.contains(path.as_str()))
+            .collect();
+        missing.sort();
+
+        for path in missing {
+            mirrored.problems.push(Problem {
+                path: path.clone(),
+                reason: "missing from the library".into(),
+            });
+        }
+    }
+
     // What the library has imported goes along only once every photo has:
     // a second copy that says it holds a photo it lacks would never fetch it
     // from the phone if it had to become the library.
@@ -1315,6 +1334,23 @@ mod tests {
         assert_eq!(mirrored.copied, 3);
         assert_eq!(mirrored.problems.len(), 1);
         assert_eq!(mirrored.problems[0].path, "rollport-library.db");
+        assert!(!Library::claimed(&to).unwrap());
+    }
+
+    /// A photo the library has lost is still in its record. Carried, the
+    /// second copy would say it holds a photo that only the phone has.
+    #[test]
+    fn a_library_that_lost_a_photo_gives_no_record() {
+        let from = imported("lost");
+        let to = folder("lost-to");
+        fs::remove_file(absolute(&from, "2024/05/IMG_0001.HEIC")).unwrap();
+
+        let mirrored = mirror(&from, &to, &GO, |_| {}).unwrap();
+
+        assert_eq!(mirrored.copied, 2);
+        assert_eq!(mirrored.problems.len(), 1);
+        assert_eq!(mirrored.problems[0].path, "2024/05/IMG_0001.HEIC");
+        assert_eq!(mirrored.problems[0].reason, "missing from the library");
         assert!(!Library::claimed(&to).unwrap());
     }
 
