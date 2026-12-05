@@ -368,6 +368,12 @@ impl Imported {
     /// fetches only what neither holds, named the same way. Rows are added,
     /// never changed or removed, and a setting `folder` has is kept.
     pub fn carry(&self, folder: &Path) -> Result<(), String> {
+        // Only a file of this folder's own: a link would be another library.
+        let file = folder.join("rollport-library.db");
+        if file.symlink_metadata().is_ok_and(|file| !file.is_file()) {
+            return Err("rollport-library.db is not a file of this folder".into());
+        }
+
         let mut library = Library::create(folder)?;
         let together = library
             .0

@@ -8,7 +8,7 @@
   bit flips, missing files, damaged originals, conflicting files and stopping.
 - The second copy can take over as the library: once it holds every photo,
   "Update second copy" adds what the library has imported to the second
-  copy's `rollport-library.db` (6 Rust tests).
+  copy's `rollport-library.db` (8 Rust tests).
 - The "safe to delete" wording: 8 tests.
 - Library window: photos by month, year jump, full-size view, HEIC decoding.
 
@@ -70,5 +70,5 @@ progress counts, a stopped check, an unreadable file, a second copy whose
 record differs, two real filesystems, and the "Open in viewer" path guard.
 
 The import record in the second copy (`cargo mutants -f src/keeper.rs -f
-src/library.rs -F 'mirror|Imported'`): 43 breaks, 37 caught, 2 would not
+src/library.rs -F 'mirror|Imported'`): 45 breaks, 40 caught, 1 would not
 compile, 4 not caught, all four among the six listed above.

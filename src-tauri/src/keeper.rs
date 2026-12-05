@@ -462,8 +462,9 @@ pub fn mirror(
     apart(from, to)?;
 
     // Read before the files are listed: every row is then a file that is
-    // already on disk and in the list.
-    let imported = Imported::of(from)?;
+    // already on disk and in the list. A record that cannot be read is said
+    // at the end: the photos are copied all the same.
+    let imported = Imported::of(from);
     let source = items(from)?;
     let ours = Manifest::open(from)?;
     let theirs = Manifest::open(to)?;
@@ -550,9 +551,12 @@ pub fn mirror(
     // a second copy that says it holds a photo it lacks would never fetch it
     // from the phone if it had to become the library.
     let whole = !mirrored.stopped && !mirrored.full && mirrored.problems.is_empty();
-    if let (true, Some(imported)) = (whole, imported)
-        && let Err(reason) = imported.carry(to)
-    {
+    let carried = match imported {
+        Ok(Some(imported)) if whole => imported.carry(to),
+        Ok(_) => Ok(()),
+        Err(reason) => Err(reason),
+    };
+    if let Err(reason) = carried {
         mirrored.problems.push(Problem {
             path: "rollport-library.db".into(),
             reason,
@@ -1296,5 +1300,43 @@ mod tests {
             fs::read(to.join("rollport-library.db")).unwrap(),
             b"not a database at all"
         );
+    }
+
+    /// The photos matter more than the record of them: a library whose
+    /// record cannot be read is still copied, and the record is said.
+    #[test]
+    fn a_record_that_cannot_be_read_does_not_hold_the_photos_back() {
+        let from = library("unread");
+        let to = folder("unread-to");
+        fs::write(from.join("rollport-library.db"), b"not a database at all").unwrap();
+
+        let mirrored = mirror(&from, &to, &GO, |_| {}).unwrap();
+
+        assert_eq!(mirrored.copied, 3);
+        assert_eq!(mirrored.problems.len(), 1);
+        assert_eq!(mirrored.problems[0].path, "rollport-library.db");
+        assert!(!Library::claimed(&to).unwrap());
+    }
+
+    /// A link in the second copy's folder is not followed to write into
+    /// some other library.
+    #[cfg(unix)]
+    #[test]
+    fn a_record_is_not_written_through_a_link() {
+        let from = imported("link");
+        let to = folder("link-to");
+        let other = folder("link-other");
+        Library::create(&other).unwrap();
+        std::os::unix::fs::symlink(
+            other.join("rollport-library.db"),
+            to.join("rollport-library.db"),
+        )
+        .unwrap();
+
+        let mirrored = mirror(&from, &to, &GO, |_| {}).unwrap();
+
+        assert_eq!(mirrored.problems.len(), 1);
+        assert_eq!(mirrored.problems[0].path, "rollport-library.db");
+        assert!(read_folder(&other).unwrap().keys.is_empty());
     }
 }
