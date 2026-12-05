@@ -579,7 +579,7 @@ pub fn mirror(
     let carried = match imported {
         Ok(Some(imported)) if whole => imported.carry(to),
         Ok(_) => Ok(()),
-        Err(reason) => Err(reason),
+        Err(reason) => Err(format!("in the library: {reason}")),
     };
     if let Err(reason) = carried {
         mirrored.problems.push(Problem {
@@ -1340,6 +1340,7 @@ mod tests {
         assert_eq!(mirrored.copied, 3);
         assert_eq!(mirrored.problems.len(), 1);
         assert_eq!(mirrored.problems[0].path, "rollport-library.db");
+        assert!(mirrored.problems[0].reason.starts_with("in the library: "));
         assert!(!Library::claimed(&to).unwrap());
     }
 
