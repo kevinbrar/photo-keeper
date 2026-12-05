@@ -493,7 +493,13 @@ pub fn mirror(
 
         let outcome = if target.exists() {
             match (held.get(&item.path), expected) {
-                (Some((size, theirs)), Some(ours)) if theirs == ours && *size == item.size => {
+                // The checksums are what was written down, not what is there
+                // now: a file cut short since then is not the same file.
+                (Some((size, theirs)), Some(ours))
+                    if theirs == ours
+                        && *size == item.size
+                        && target.metadata().is_ok_and(|file| file.len() == item.size) =>
+                {
                     Ok(false)
                 }
                 (Some(_), Some(_)) => Err("the second copy holds a different file".to_string()),
@@ -1352,6 +1358,28 @@ mod tests {
         assert_eq!(mirrored.problems[0].path, "2024/05/IMG_0001.HEIC");
         assert_eq!(mirrored.problems[0].reason, "missing from the library");
         assert!(!Library::claimed(&to).unwrap());
+    }
+
+    /// A file cut short in the second copy still has its old checksum
+    /// written down. It is not taken for the photo, and no record says so.
+    #[test]
+    fn a_second_copy_cut_short_gives_no_record() {
+        let from = library("short");
+        let to = folder("short-to");
+        mirror(&from, &to, &GO, |_| {}).unwrap();
+        put(&to, "2024/05/IMG_0002.MOV", b"a video");
+        Library::create(&from).unwrap();
+
+        let mirrored = mirror(&from, &to, &GO, |_| {}).unwrap();
+
+        assert_eq!(mirrored.already, 2);
+        assert_eq!(mirrored.problems.len(), 1);
+        assert_eq!(mirrored.problems[0].path, "2024/05/IMG_0002.MOV");
+        assert!(!Library::claimed(&to).unwrap());
+        assert_eq!(
+            fs::read(absolute(&to, "2024/05/IMG_0002.MOV")).unwrap(),
+            b"a video"
+        );
     }
 
     /// A link in the second copy's folder is not followed to write into
