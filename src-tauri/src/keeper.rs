@@ -17,7 +17,11 @@ use std::{
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::{Context, library::room, phone::MEDIA};
+use crate::{
+    Context,
+    library::{Imported, room},
+    phone::MEDIA,
+};
 
 /// The checksums of a folder, kept in the folder so they travel with the disk.
 pub const MANIFEST: &str = "photo-keeper-checksums.db";
@@ -398,12 +402,6 @@ pub struct Mirrored {
     pub full: bool,
 }
 
-/// Copy every photo and video of `from` that `to` does not hold yet. A file is
-/// written beside its place, read back and compared, and only then given its
-/// name: `to` never holds a file under its name that did not match.
-///
-/// Nothing in `to` is replaced or removed. A file there that differs from the
-/// one in `from` is reported and left alone.
 /// The second copy is no copy if it is the library, or lies inside it.
 fn apart(folder: &Path, second: &Path) -> Result<(), String> {
     let (Ok(a), Ok(b)) = (folder.canonicalize(), second.canonicalize()) else {
@@ -442,6 +440,15 @@ fn same_disk(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// Copy every photo and video of `from` that `to` does not hold yet. A file is
+/// written beside its place, read back and compared, and only then given its
+/// name: `to` never holds a file under its name that did not match.
+///
+/// Nothing in `to` is replaced or removed. A file there that differs from the
+/// one in `from` is reported and left alone.
+///
+/// Once every photo is there, what `from` has imported is added to `to`'s
+/// rollport-library.db, so `to` can take over as the library.
 pub fn mirror(
     from: &Path,
     to: &Path,
@@ -454,6 +461,9 @@ pub fn mirror(
 
     apart(from, to)?;
 
+    // Read before the files are listed: every row is then a file that is
+    // already on disk and in the list.
+    let imported = Imported::of(from)?;
     let source = items(from)?;
     let ours = Manifest::open(from)?;
     let theirs = Manifest::open(to)?;
@@ -534,6 +544,19 @@ pub fn mirror(
                 reason,
             }),
         }
+    }
+
+    // What the library has imported goes along only once every photo has:
+    // a second copy that says it holds a photo it lacks would never fetch it
+    // from the phone if it had to become the library.
+    let whole = !mirrored.stopped && !mirrored.full && mirrored.problems.is_empty();
+    if let (true, Some(imported)) = (whole, imported)
+        && let Err(reason) = imported.carry(to)
+    {
+        mirrored.problems.push(Problem {
+            path: "rollport-library.db".into(),
+            reason,
+        });
     }
 
     progress(&at);
@@ -691,6 +714,10 @@ pub fn safety(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        library::{Library, read_folder},
+        state::{Media, Settings, Takes},
+    };
 
     static GO: AtomicBool = AtomicBool::new(false);
 
@@ -859,6 +886,8 @@ mod tests {
             Manifest::open(&to).unwrap().all().unwrap()
         );
         assert_eq!(check(&to, &GO, |_| {}).unwrap().matched, 3);
+        // It imported nothing, so the second copy is no library either.
+        assert!(!Library::claimed(&to).unwrap());
     }
 
     #[test]
@@ -1125,5 +1154,147 @@ mod tests {
 
         assert!(said.second.is_none());
         assert_eq!(said.library.matched, 3);
+    }
+
+    /// A library as an import leaves it, with what it took from the phone
+    /// written down, in a layout of its own, a while ago.
+    fn imported(name: &str) -> PathBuf {
+        let path = library(name);
+        let library = Library::create(&path).unwrap();
+        library
+            .write_settings(&Settings {
+                layout: "{mtime:%Y}/{name}".into(),
+                takes: Takes::Photos,
+            })
+            .unwrap();
+
+        for (n, phone) in [
+            "/DCIM/100APPLE/IMG_0001.HEIC",
+            "/DCIM/100APPLE/IMG_0002.MOV",
+            "/DCIM/101APPLE/IMG_0003.JPG",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            library
+                .record(&Media {
+                    path: phone.into(),
+                    size: 10 + n as u64,
+                    mtime: chrono::DateTime::from_timestamp(1_700_000_000 + n as i64, 300_000_000)
+                        .unwrap()
+                        .naive_utc(),
+                    still: None,
+                })
+                .unwrap();
+        }
+
+        rusqlite::Connection::open(path.join("rollport-library.db"))
+            .unwrap()
+            .execute("UPDATE media SET synced_at = '2024-01-02 03:04:05'", [])
+            .unwrap();
+
+        path
+    }
+
+    /// If the first drive dies, the second copy becomes the library: an
+    /// import into it fetches only what neither holds, named the same way.
+    #[test]
+    fn a_second_copy_can_take_over_as_the_library() {
+        let from = imported("over");
+        let to = folder("over-to");
+
+        let mirrored = mirror(&from, &to, &GO, |_| {}).unwrap();
+        assert!(mirrored.problems.is_empty());
+
+        let (ours, theirs) = (read_folder(&from).unwrap(), read_folder(&to).unwrap());
+        assert_eq!(theirs.keys.len(), 3);
+        assert_eq!(theirs.keys, ours.keys);
+        // When the library last imported, not when the copy was made.
+        assert_eq!(ours.last, Some(1_704_164_645));
+        assert_eq!(theirs.last, ours.last);
+        assert_eq!(theirs.settings.layout, "{mtime:%Y}/{name}");
+        assert!(matches!(theirs.settings.takes, Takes::Photos));
+
+        // A second run adds nothing twice.
+        mirror(&from, &to, &GO, |_| {}).unwrap();
+        assert_eq!(read_folder(&to).unwrap().keys, ours.keys);
+    }
+
+    /// A second copy that lacks a photo must not say it was imported: as
+    /// the library it would never fetch that photo from the phone again.
+    #[test]
+    fn a_second_copy_that_misses_a_photo_takes_no_record() {
+        let from = imported("misses");
+        let to = folder("misses-to");
+        put(&from, "2024/05/IMG_0001.HEIC", b"a phoso");
+
+        let mirrored = mirror(&from, &to, &GO, |_| {}).unwrap();
+
+        assert_eq!(mirrored.problems.len(), 1);
+        assert!(!Library::claimed(&to).unwrap());
+    }
+
+    #[test]
+    fn a_stopped_second_copy_takes_no_record() {
+        let from = imported("stops");
+        let to = folder("stops-to");
+
+        let mirrored = mirror(&from, &to, &AtomicBool::new(true), |_| {}).unwrap();
+
+        assert!(mirrored.stopped);
+        assert!(!Library::claimed(&to).unwrap());
+    }
+
+    /// The second copy's own records and settings are added to, never
+    /// changed or removed.
+    #[test]
+    fn what_the_second_copy_already_records_stays() {
+        let from = imported("keeps");
+        let to = folder("keeps-to");
+        let own = Media {
+            path: "/DCIM/100APPLE/IMG_9999.JPG".into(),
+            size: 99,
+            mtime: chrono::DateTime::from_timestamp(1_600_000_000, 0)
+                .unwrap()
+                .naive_utc(),
+            still: None,
+        };
+        let theirs = Library::create(&to).unwrap();
+        theirs
+            .write_settings(&Settings {
+                layout: "{name}".into(),
+                takes: Takes::Videos,
+            })
+            .unwrap();
+        theirs.record(&own).unwrap();
+        drop(theirs);
+
+        mirror(&from, &to, &GO, |_| {}).unwrap();
+
+        let facts = read_folder(&to).unwrap();
+        assert_eq!(facts.keys.len(), 4);
+        assert!(facts.keys.contains(&crate::library::key(&own)));
+        assert!(read_folder(&from).unwrap().keys.is_subset(&facts.keys));
+        assert_eq!(facts.settings.layout, "{name}");
+        assert!(matches!(facts.settings.takes, Takes::Videos));
+    }
+
+    /// A record that could not be written is said, not passed over: she
+    /// would otherwise believe the second copy can take over.
+    #[test]
+    fn a_record_that_cannot_be_written_is_a_problem() {
+        let from = imported("unwritten");
+        let to = folder("unwritten-to");
+        fs::write(to.join("rollport-library.db"), b"not a database at all").unwrap();
+
+        let mirrored = mirror(&from, &to, &GO, |_| {}).unwrap();
+
+        assert_eq!(mirrored.copied, 3);
+        assert_eq!(mirrored.problems.len(), 1);
+        assert_eq!(mirrored.problems[0].path, "rollport-library.db");
+        assert_eq!(
+            fs::read(to.join("rollport-library.db")).unwrap(),
+            b"not a database at all"
+        );
     }
 }

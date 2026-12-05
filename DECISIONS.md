@@ -76,3 +76,10 @@ guess later. Add to it; do not rewrite history.
     Kevin's review" rests on AGENTS.md, not on GitHub. The repository is
     public because GitHub's free plan has no branch protection for private
     ones; it holds code only, never photos.
+
+17. **The second copy carries the import record.** "Update second copy" adds
+    the rows of the library's `rollport-library.db` to the second copy's, but
+    only after a run in which every photo arrived: a second copy that claimed
+    a photo it lacks would never fetch it from the phone. Rows are added,
+    never changed or removed, so decision 8 holds for both databases. The
+    safety verdict does not depend on this record.

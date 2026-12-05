@@ -6,6 +6,9 @@
   it back before it counts as imported.
 - Checksums database, safety check, second copy: 16 Rust tests covering
   bit flips, missing files, damaged originals, conflicting files and stopping.
+- The second copy can take over as the library: once it holds every photo,
+  "Update second copy" adds what the library has imported to the second
+  copy's `rollport-library.db` (6 Rust tests).
 - The "safe to delete" wording: 8 tests.
 - Library window: photos by month, year jump, full-size view, HEIC decoding.
 
@@ -35,10 +38,6 @@
 
 ## Next
 
-- Mirror `rollport-library.db` to the second copy, so the second copy can
-  become the library on its own if the first drive dies. (Today the second
-  copy holds every photo and its checksums, but a fresh import into it would
-  not know what was already imported.)
 - Albums or favourites, if she asks.
 
 ## Do the tests catch bugs?
@@ -69,3 +68,7 @@ The 6 not caught, and why:
 The first run caught 73 of 104. The 28 misses were closed with real tests:
 progress counts, a stopped check, an unreadable file, a second copy whose
 record differs, two real filesystems, and the "Open in viewer" path guard.
+
+The import record in the second copy (`cargo mutants -f src/keeper.rs -f
+src/library.rs -F 'mirror|Imported'`): 43 breaks, 37 caught, 2 would not
+compile, 4 not caught, all four among the six listed above.

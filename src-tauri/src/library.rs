@@ -327,6 +327,77 @@ impl Library {
     }
 }
 
+/// What a library has imported, row for row as rollport-library.db holds it.
+pub struct Imported {
+    media: Vec<[rusqlite::types::Value; 4]>,
+    settings: Vec<(String, String)>,
+}
+
+impl Imported {
+    /// What `folder` has imported, or None when it is not a library.
+    pub fn of(folder: &Path) -> Result<Option<Self>, String> {
+        if !Library::claimed(folder)? {
+            return Ok(None);
+        }
+
+        let library = Library::open(folder)?;
+        let media = library
+            .0
+            .prepare("SELECT afc_path, st_size, st_mtime, synced_at FROM media")
+            .and_then(|mut sql| {
+                sql.query_map([], |row| {
+                    Ok([row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?])
+                })?
+                .collect()
+            })
+            .doing("cannot read rollport-library.db")?;
+        let settings = library
+            .0
+            .prepare("SELECT key, value FROM settings")
+            .and_then(|mut sql| {
+                sql.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                    .collect()
+            })
+            .doing("cannot read rollport-library.db")?;
+
+        Ok(Some(Imported { media, settings }))
+    }
+
+    /// Write it into `folder`'s rollport-library.db, made if it is not there,
+    /// so that folder can be the library on its own: an import into it then
+    /// fetches only what neither holds, named the same way. Rows are added,
+    /// never changed or removed, and a setting `folder` has is kept.
+    pub fn carry(&self, folder: &Path) -> Result<(), String> {
+        let mut library = Library::create(folder)?;
+        let together = library
+            .0
+            .transaction()
+            .doing("cannot write to rollport-library.db")?;
+
+        for row in &self.media {
+            together
+                .execute(
+                    "INSERT OR IGNORE INTO media (afc_path, st_size, st_mtime, synced_at)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    rusqlite::params_from_iter(row),
+                )
+                .doing("cannot write to rollport-library.db")?;
+        }
+        for (key, value) in &self.settings {
+            together
+                .execute(
+                    "INSERT OR IGNORE INTO settings VALUES (?1, ?2)",
+                    rusqlite::params![key, value],
+                )
+                .doing("cannot write to rollport-library.db")?;
+        }
+
+        together
+            .commit()
+            .doing("cannot write to rollport-library.db")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
