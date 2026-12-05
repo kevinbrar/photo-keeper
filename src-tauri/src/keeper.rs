@@ -1360,6 +1360,19 @@ mod tests {
         assert!(!Library::claimed(&to).unwrap());
     }
 
+    /// A run that was stopped has not looked: it blames no file.
+    #[test]
+    fn a_stopped_second_copy_calls_no_photo_lost() {
+        let from = imported("lost-stop");
+        let to = folder("lost-stop-to");
+        fs::remove_file(absolute(&from, "2024/05/IMG_0001.HEIC")).unwrap();
+
+        let mirrored = mirror(&from, &to, &AtomicBool::new(true), |_| {}).unwrap();
+
+        assert!(mirrored.stopped);
+        assert!(mirrored.problems.is_empty());
+    }
+
     /// A file cut short in the second copy still has its old checksum
     /// written down. It is not taken for the photo, and no record says so.
     #[test]

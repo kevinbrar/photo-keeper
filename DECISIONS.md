@@ -80,6 +80,10 @@ guess later. Add to it; do not rewrite history.
 17. **The second copy carries the import record.** "Update second copy" adds
     the rows of the library's `rollport-library.db` to the second copy's, but
     only after a run in which every photo arrived: a second copy that claimed
-    a photo it lacks would never fetch it from the phone. Rows are added,
+    a photo it lacks would never fetch it from the phone. A run does not
+    count if the library itself has lost a photo it has a checksum for, or a
+    file in the second copy is no longer the size written down. A file changed
+    without changing size is found by "Check now", not here: reading every
+    byte on each update would make it as slow as the check. Rows are added,
     never changed or removed, so decision 8 holds for both databases. The
     safety verdict does not depend on this record.
