@@ -5,6 +5,7 @@
     import ShieldCheck from "@lucide/svelte/icons/shield-check"
     import { size } from "../flow"
     import {
+        KEEP,
         mirrored,
         percent,
         verdict,
@@ -15,9 +16,9 @@
         type Safety,
     } from "../library"
 
-    // The safety check: the second copy, the check of both copies, and what
-    // the result means for the iPhone. The words about safety come from
-    // verdict() in src/lib/library.ts and must not be written here.
+    // The second copy, and the check of both copies. What the result means
+    // comes from verdict() and KEEP in src/lib/library.ts and must not be
+    // written here.
     // `loaded` changes whenever the window reads the library again.
     let {
         places,
@@ -116,6 +117,13 @@
                             That folder is not there right now. Plug in its
                             disk, or choose another folder.
                         </span>
+                    {:else if places.sameDisk}
+                        <br />
+                        <span class="warn">
+                            That folder is on the same physical drive as the
+                            library. If the drive fails, both copies are gone.
+                            Choose a folder on another drive.
+                        </span>
                     {/if}
                 </p>
             {:else}
@@ -152,7 +160,7 @@
         </section>
 
         <section class="card">
-            <h2>2. Check that everything is safe</h2>
+            <h2>2. Check both copies</h2>
             <p class="text-muted">
                 Reads every photo and video back from the disk and compares it
                 with the record made when it was copied. Nothing is changed or
@@ -212,7 +220,7 @@
         {#if said && !working}
             <section class="card verdict" data-level={said.level}>
                 <h2 class="flex items-center gap-2">
-                    {#if said.mayDelete}
+                    {#if said.good}
                         <ShieldCheck size={20} aria-hidden="true" />
                     {:else}
                         <CircleAlert size={20} aria-hidden="true" />
@@ -228,33 +236,7 @@
                         this check cannot say they match the iPhone.
                     </p>
                 {/if}
-                {#if said.mayDelete}
-                    <div class="text-muted">
-                        <p class="font-medium text-ink">
-                            To free space on the iPhone
-                        </p>
-                        <ol class="ml-5 list-decimal">
-                            <li>
-                                Check the import window says “Up to date”. If it
-                                offers photos to import, import them and run
-                                this check again first.
-                            </li>
-                            <li>
-                                On the iPhone open Photos, tap Select, choose
-                                the photos, and tap the bin.
-                            </li>
-                            <li>
-                                Then open Recently Deleted (under Utilities) and
-                                delete them there too. Space is freed only after
-                                this step.
-                            </li>
-                        </ol>
-                        <p>
-                            This app never deletes anything from the iPhone
-                            itself.
-                        </p>
-                    </div>
-                {/if}
+                <p class="keep">{KEEP}</p>
             </section>
         {/if}
 
@@ -324,6 +306,11 @@
         transition: width 150ms linear;
     }
 
+    .keep {
+        border-left: 3px solid var(--keeper-warn);
+        padding-left: 0.75rem;
+    }
+
     .warn {
         color: var(--keeper-warn);
     }
@@ -332,11 +319,13 @@
         color: var(--keeper-bad);
     }
 
-    .verdict[data-level="safe"] h2 {
+    .verdict[data-level="matched"] h2 {
         color: var(--keeper-good);
     }
 
     .verdict[data-level="single"] h2,
+    .verdict[data-level="samedisk"] h2,
+    .verdict[data-level="unsure"] h2,
     .verdict[data-level="behind"] h2,
     .verdict[data-level="stopped"] h2 {
         color: var(--keeper-warn);

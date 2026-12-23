@@ -19,6 +19,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     Context,
+    disks::same_drive,
     library::{Imported, room},
     phone::MEDIA,
 };
@@ -415,31 +416,6 @@ fn apart(folder: &Path, second: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether both folders are on one disk, where one failure takes both copies.
-/// Unix compares the devices. Windows compares the drive letters, so two
-/// partitions of one physical disk still pass as two.
-fn same_disk(a: &Path, b: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        matches!((fs::metadata(a), fs::metadata(b)), (Ok(a), Ok(b)) if a.dev() == b.dev())
-    }
-    #[cfg(not(unix))]
-    {
-        let drive = |path: &Path| {
-            path.canonicalize()
-                .ok()
-                .and_then(|path| match path.components().next() {
-                    Some(std::path::Component::Prefix(prefix)) => {
-                        Some(prefix.as_os_str().to_owned())
-                    }
-                    _ => None,
-                })
-        };
-        matches!((drive(a), drive(b)), (Some(a), Some(b)) if a == b)
-    }
-}
-
 /// Copy every photo and video of `from` that `to` does not hold yet. A file is
 /// written beside its place, read back and compared, and only then given its
 /// name: `to` never holds a file under its name that did not match.
@@ -700,8 +676,9 @@ pub struct Safety {
     pub second: Option<Checked>,
     /// Photos in the library that the second copy does not hold.
     pub only_here: usize,
-    /// Both copies are on one disk: one failure would take both.
-    pub same_disk: bool,
+    /// Both copies are on one physical drive: one failure would take both.
+    /// None when that cannot be told.
+    pub same_disk: Option<bool>,
 }
 
 /// Check the library, and the second copy when it is there.
@@ -736,7 +713,7 @@ pub fn safety(
         library,
         second: Some(checked),
         only_here,
-        same_disk: same_disk(folder, second),
+        same_disk: same_drive(folder, second),
     })
 }
 
@@ -981,7 +958,8 @@ mod tests {
         mirror(&from, &to, &GO, |_| {}).unwrap();
 
         // Both are in the temporary folder, so on one disk.
-        assert!(safety(&from, Some(&to), &GO, |_, _| {}).unwrap().same_disk);
+        let said = safety(&from, Some(&to), &GO, |_, _| {}).unwrap();
+        assert_eq!(said.same_disk, Some(true));
         // The library is not a second copy of itself.
         assert!(safety(&from, Some(&from), &GO, |_, _| {}).is_err());
     }
@@ -1102,7 +1080,8 @@ mod tests {
         let said = safety(&from, Some(&to), &GO, |_, _| {}).unwrap();
         let _ = fs::remove_dir_all(&to);
 
-        assert!(!said.same_disk);
+        // Not on a drive at all, so the most that can be said is "cannot tell".
+        assert_eq!(said.same_disk, None);
         assert_eq!(said.second.unwrap().matched, 3);
     }
 

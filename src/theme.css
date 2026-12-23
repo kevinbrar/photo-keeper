@@ -6,7 +6,7 @@
     --keeper-accent: var(--tomato-9);
     --keeper-accent-ink: white;
 
-    /* The colour that says "safe" and the one that says "look at this". */
+    /* The colour that says "matches" and the one that says "look at this". */
     --keeper-good: #2f8f5b;
     --keeper-warn: var(--orange-11);
     --keeper-bad: var(--tomato-11);

@@ -2,7 +2,14 @@
 // library and kept in the webview's own storage so each is made once. Only
 // reads: nothing here writes to the library folder.
 import { convertFileSrc, invoke } from "@tauri-apps/api/core"
-import { drawable, isHeic, type Item } from "./library"
+import {
+    drawable,
+    isHeic,
+    within,
+    type Item,
+    type Places,
+    type Videos,
+} from "./library"
 
 /// The longest side of a small picture, in pixels.
 const SIDE = 360
@@ -12,14 +19,27 @@ const SIDE = 360
 const AT_ONCE = 3
 
 let folder: string | null = null
+let videos: Videos = { play: false, base: null }
 
-/// The folder the items are in. Asked of Rust once per load of the grid.
-export async function useFolder() {
-    folder = (await invoke<{ folder: string | null }>("library_places")).folder
+/// The folder the items are in, and how its videos are shown. Asked of Rust
+/// once per load of the grid.
+export async function useFolder(): Promise<Places> {
+    const places = await invoke<Places>("library_places")
+    folder = places.folder
+    videos = places.videos
+    return places
+}
+
+/// Whether the page may try to show this file. On Linux a video can end the
+/// page where a part of the system is missing, so it is not even tried then.
+export function showable(item: Item): boolean {
+    return drawable(item.path) && (!item.video || videos.play)
 }
 
 /// The address the webview loads a library file from.
 export function address(item: Item): string {
+    if (item.video && videos.base) return within(videos.base, item.path)
+
     const separator = folder?.includes("\\") ? "\\" : "/"
     const path = [folder ?? "", ...item.path.split("/")].join(separator)
     return convertFileSrc(path)
@@ -84,9 +104,13 @@ function picture(url: string): Promise<HTMLImageElement> {
     })
 }
 
-function frame(url: string): Promise<HTMLVideoElement> {
+/// A video's first picture. `video` is let go of by whoever made it, also
+/// when it cannot be played.
+function frame(
+    video: HTMLVideoElement,
+    url: string,
+): Promise<HTMLVideoElement> {
     return new Promise((resolve, reject) => {
-        const video = document.createElement("video")
         video.crossOrigin = "anonymous"
         video.muted = true
         video.preload = "metadata"
@@ -97,10 +121,28 @@ function frame(url: string): Promise<HTMLVideoElement> {
     })
 }
 
+/// Wait until the picture can be drawn. WebKitGTK says it has one a moment
+/// before a canvas gets anything but black. A video that does begin black
+/// is taken as it is after three seconds.
+async function drawn(video: HTMLVideoElement) {
+    const canvas = document.createElement("canvas")
+    canvas.width = canvas.height = 16
+    const small = canvas.getContext("2d", { willReadFrequently: true })
+    if (!small) return
+
+    for (let tries = 0; tries < 60; tries++) {
+        small.drawImage(video, 0, 0, 16, 16)
+        const { data } = small.getImageData(0, 0, 16, 16)
+        if (data.some((value, at) => at % 4 !== 3 && value > 8)) return
+        await new Promise((go) => setTimeout(go, 50))
+    }
+}
+
 /// A HEIC as a JPEG the webview can draw. Safari on a Mac draws HEIC itself;
-/// the webview on Windows does not.
+/// the webviews on Windows and Linux do not. The `csp` build is the one that
+/// works under the rules the app sets for its pages; the plain one does not.
 export async function heic(url: string): Promise<Blob> {
-    const { heicTo } = await import("heic-to")
+    const { heicTo } = await import("heic-to/csp")
     const blob = await (await fetch(url)).blob()
     return heicTo({ blob, type: "image/jpeg", quality: 0.9 })
 }
@@ -109,11 +151,21 @@ async function make(item: Item): Promise<Blob | null> {
     const url = address(item)
 
     if (item.video) {
-        const video = await frame(url)
-        const made = await shrink(video, video.videoWidth, video.videoHeight)
-        video.removeAttribute("src")
-        video.load()
-        return made
+        const video = document.createElement("video")
+        // On the page, though nobody can see it: WebKitGTK draws a canvas only
+        // black from a video that is not.
+        video.style.cssText =
+            "position:fixed;left:0;bottom:0;width:32px;opacity:0.01;pointer-events:none"
+        document.body.append(video)
+        try {
+            await frame(video, url)
+            await drawn(video)
+            return await shrink(video, video.videoWidth, video.videoHeight)
+        } finally {
+            video.removeAttribute("src")
+            video.load()
+            video.remove()
+        }
     }
 
     try {
@@ -142,25 +194,27 @@ async function turn<T>(job: () => Promise<T>): Promise<T> {
         return await job()
     } finally {
         running--
-        waiting.shift()?.()
+        // The latest asked for is what is on the screen now: after a jump to
+        // another year it must not wait for everything scrolled past.
+        waiting.pop()?.()
     }
 }
 
 /// The small picture of an item, as an address an <img> can show, or null
 /// for a file the webview cannot draw: the grid shows its name instead.
 export async function thumb(item: Item): Promise<string | null> {
-    if (!drawable(item.path)) return null
+    if (!showable(item)) return null
 
-    const key = keyOf(item)
-    const had = await kept(key)
-    if (had) return URL.createObjectURL(had)
+    // The look in storage waits its turn too: it is as slow as a picture when
+    // thousands are asked for at once.
+    return turn(async () => {
+        const key = keyOf(item)
+        const had = await kept(key)
+        if (had) return URL.createObjectURL(had)
 
-    try {
-        const made = await turn(() => make(item))
+        const made = await make(item)
         if (!made) return null
         void keep(key, made)
         return URL.createObjectURL(made)
-    } catch {
-        return null
-    }
+    }).catch(() => null)
 }

@@ -116,7 +116,7 @@ describe("the report's button and the line under it", () => {
             flow({ run: finished(), roll: read(0, 0, false, 2) }),
             {
                 next: "rescan",
-                after: "Check again before you delete anything from the iPhone.",
+                after: "Check again. Do not delete anything from the iPhone.",
             },
         ],
         [

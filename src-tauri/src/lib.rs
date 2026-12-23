@@ -1,7 +1,10 @@
+mod disks;
 mod keeper;
 mod library;
 mod phone;
 mod state;
+#[cfg(target_os = "linux")]
+mod video;
 
 use std::{
     collections::HashMap,
@@ -569,7 +572,77 @@ struct Places {
     second: Option<PathBuf>,
     /// The second copy's disk is plugged in.
     second_there: bool,
+    /// Both are on one physical drive; None when that cannot be told.
+    same_disk: Option<bool>,
     importing: bool,
+    videos: Videos,
+}
+
+/// Whether the library window may put a video on the page, and the address
+/// its place in the library goes after; None is Tauri's own address.
+#[derive(serde::Serialize)]
+struct Videos {
+    play: bool,
+    base: Option<String>,
+}
+
+/// Set once the library window's page has died: a video is what kills one, so
+/// none is shown again until the app is opened anew.
+#[cfg(target_os = "linux")]
+static PAGE_DIED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(target_os = "linux")]
+fn videos(app: &AppHandle) -> Videos {
+    static BASE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+    let play = PAGE_DIED.load(std::sync::atomic::Ordering::SeqCst) == 0 && video::plays();
+    let base = play
+        .then(|| {
+            BASE.get_or_init(|| {
+                let teller = app.clone();
+                video::serve_from(move || {
+                    peek(&teller, |state| state.folder.path().map(PathBuf::from))
+                })
+                .inspect_err(|e| note(app, &format!("cannot serve videos: {e}")))
+                .ok()
+            })
+            .clone()
+        })
+        .flatten();
+
+    Videos {
+        play: base.is_some(),
+        base,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn videos(_: &AppHandle) -> Videos {
+    Videos {
+        play: true,
+        base: None,
+    }
+}
+
+/// WebKitGTK draws a page in a process of its own, and one that dies leaves an
+/// empty window. The page is opened again, without videos, and a few times at
+/// most: a page that dies without them would die for ever.
+#[cfg(target_os = "linux")]
+fn revive(window: &WebviewWindow) {
+    use webkit2gtk::WebViewExt;
+
+    let app = window.app_handle().clone();
+    let _ = window.with_webview(move |webview| {
+        webview
+            .inner()
+            .connect_web_process_terminated(move |page, why| {
+                let before = PAGE_DIED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                note(&app, &format!("the library page died: {why:?}"));
+                if before < 3 {
+                    page.reload();
+                }
+            });
+    });
 }
 
 fn places(app: &AppHandle) -> Places {
@@ -580,6 +653,11 @@ fn places(app: &AppHandle) -> Places {
 
     Places {
         second_there: second.as_ref().is_some_and(|path| path.is_dir()),
+        same_disk: folder
+            .as_deref()
+            .zip(second.as_deref())
+            .and_then(|(folder, second)| disks::same_drive(folder, second)),
+        videos: videos(app),
         folder,
         second,
         importing,
@@ -603,7 +681,12 @@ async fn open_library(app: AppHandle) -> Result<(), String> {
     .inner_size(1100.0, 760.0)
     .min_inner_size(640.0, 480.0)
     .build()
-    .map(|_| ())
+    .map(|window| {
+        #[cfg(target_os = "linux")]
+        revive(&window);
+        #[cfg(not(target_os = "linux"))]
+        let _ = window;
+    })
     .doing("cannot show the library")
 }
 
@@ -1235,6 +1318,26 @@ pub fn run() {
         && std::env::var_os("__NV_DISABLE_EXPLICIT_SYNC").is_none()
     {
         unsafe { std::env::set_var("__NV_DISABLE_EXPLICIT_SYNC", "1") };
+    }
+
+    // NVIDIA's driver dies in GStreamer's OpenGL when WebKitGTK puts a video on
+    // the page, and takes the page with it. Without that step the frames take
+    // the way through memory. Safe for the same reason.
+    #[cfg(target_os = "linux")]
+    if std::path::Path::new("/proc/driver/nvidia").exists()
+        && std::env::var_os("WEBKIT_GST_DISABLE_GL_SINK").is_none()
+    {
+        unsafe { std::env::set_var("WEBKIT_GST_DISABLE_GL_SINK", "1") };
+    }
+
+    // NVIDIA's own decoder stops at the first frame of an HEVC video, which is
+    // what an iPhone films. gst-libav's go first where they are installed;
+    // where they are not this changes nothing.
+    #[cfg(target_os = "linux")]
+    if std::path::Path::new("/proc/driver/nvidia").exists()
+        && std::env::var_os("GST_PLUGIN_FEATURE_RANK").is_none()
+    {
+        unsafe { std::env::set_var("GST_PLUGIN_FEATURE_RANK", "avdec_h264:MAX,avdec_h265:MAX") };
     }
 
     // WebKitGTK aborts on a view transition when it draws without the GPU

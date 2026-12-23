@@ -48,9 +48,12 @@
         />
     {:else if tried}
         <span
-            class="grid size-full place-items-center p-2 text-center text-xs break-all text-muted"
+            class="flex size-full flex-col items-center justify-center gap-1 p-2 text-center text-xs text-muted"
         >
-            {nameOf(item.path)}
+            <span class="line-clamp-3 break-all text-ink">
+                {nameOf(item.path)}
+            </span>
+            Cannot preview
         </span>
     {/if}
     {#if item.video}

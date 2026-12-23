@@ -10,19 +10,18 @@
     import { size } from "./lib/flow"
     import {
         byMonth,
-        drawable,
         isHeic,
         nameOf,
         years,
         type Item,
         type Places,
     } from "./lib/library"
-    import { address, heic, useFolder } from "./lib/thumbs"
+    import { address, heic, showable, useFolder } from "./lib/thumbs"
 
-    // The library window: the photos by month, and the safety check. How it
-    // looks is in src/theme.css; what it says about safety is decided in
+    // The library window: the photos by month, and the check of the copies. How it
+    // looks is in src/theme.css; what the check says is decided in
     // src/lib/library.ts.
-    let tab = $state<"photos" | "safety">("photos")
+    let tab = $state<"photos" | "check">("photos")
     let places = $state<Places | null>(null)
     let items = $state<Item[]>([])
     let failed = $state("")
@@ -38,7 +37,7 @@
     let converted = $state<string | null>(null)
     let undrawable = $state(false)
 
-    /// Counts the times the library was read, so a result of the safety check
+    /// Counts the times the library was read, so a result of the check
     /// is not shown for folders that have changed since.
     let loaded = $state(0)
 
@@ -52,8 +51,7 @@
         loading = true
         failed = ""
         try {
-            await useFolder()
-            places = await invoke<Places>("library_places")
+            places = await useFolder()
             items = await invoke<Item[]>("library_items")
         } catch (e) {
             failed = String(e)
@@ -145,7 +143,7 @@
         class="flex shrink-0 items-center gap-3 border-b border-line bg-subtle px-4 py-2.5"
     >
         <div role="tablist" class="flex gap-1 rounded-xl bg-element p-1">
-            {#each [["photos", "Photos"], ["safety", "Safety check"]] as [id, label] (id)}
+            {#each [["photos", "Photos"], ["check", "Check copies"]] as [id, label] (id)}
                 <button
                     type="button"
                     role="tab"
@@ -179,7 +177,7 @@
         {/if}
     </header>
 
-    {#if tab === "safety"}
+    {#if tab === "check"}
         <Safe {places} {loaded} onchange={load} />
     {:else}
         <div class="grow overflow-y-auto px-4 pb-6">
@@ -262,9 +260,10 @@
 
         <div class="relative flex min-h-0 grow items-center justify-center">
             {#key shown.path}
-                {#if undrawable || !drawable(shown.path)}
+                {#if undrawable || !showable(shown)}
                     <p class="text-white/70">
-                        This file cannot be shown here. Press Open in viewer.
+                        This file is in the library but cannot be shown here.
+                        Press Open in viewer.
                     </p>
                 {:else if shown.video}
                     <!-- svelte-ignore a11y_media_has_caption -->

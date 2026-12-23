@@ -36,6 +36,10 @@ tauri-plugin-updater = "2.14.1"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.189"
 
+# The version Tauri draws with, to hear when a page of ours has died.
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = "3"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101.0", features = ["Win32_Storage_FileSystem", "Win32_System_WindowsProgramming"] }
 

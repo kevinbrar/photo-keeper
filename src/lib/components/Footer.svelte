@@ -49,13 +49,13 @@
         : 'justify-end gap-2'}"
 >
     {@render props.children?.()}
-    <!-- The library window: the photos by month, and the safety check. -->
+    <!-- The library window: the photos by month, and the check. -->
     <button
         type="button"
         onclick={() => tell("open_library")}
         class="shrink-0 rounded-full bg-element px-3 py-1 text-xs font-semibold text-muted transition-colors hover:bg-fill hover:text-ink active:bg-edge"
     >
-        Photos &amp; safety
+        Photos &amp; copies
     </button>
     <DropdownMenu.Root>
         <!-- The help, the update check, and the version. A 28 px target;

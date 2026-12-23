@@ -460,7 +460,8 @@ export const SCAN: Record<Phase, string> = {
 }
 
 /// A scan can only see originals available on the phone.
-export const ICLOUD = "Originals stored only in iCloud are excluded."
+export const ICLOUD =
+    "Originals only in iCloud are not included, so do not delete from the iPhone yet."
 
 /// Up to date compares the selection with the folder's history. A file
 /// stays in that history even after someone moves or deletes it.
@@ -816,7 +817,7 @@ export function screen(flow: Flow): Screen {
           : null
 
     // A reading that could not see everything cannot say everything is here:
-    // people delete from the iPhone once it says so. Without Photos, edits and
+    // people take it as leave to empty the iPhone. Without Photos, edits and
     // iCloud originals are not looked for, and a screenshot is a photo.
     const unseen =
         roll?.roll !== "done"
@@ -909,7 +910,7 @@ export function screen(flow: Flow): Screen {
                     links: troubleshooting("photos-unread"),
                 }),
                 title: "Cannot tell if everything is here",
-                detail: `${unseen} Check again before you delete anything from the iPhone.`,
+                detail: `${unseen} Check again. Do not delete anything from the iPhone.`,
                 reason: "",
                 status: null,
                 // Rust refuses to look again while an update installs.
@@ -1047,7 +1048,7 @@ function report(
     const doubt = cannotSelect
         ? `${cannotSelect}.`
         : left === 0 && unseen
-          ? "Check again before you delete anything from the iPhone."
+          ? "Check again. Do not delete anything from the iPhone."
           : null
     const after =
         doubt && chosen?.state === "ready"

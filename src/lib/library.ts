@@ -14,7 +14,19 @@ export type Places = {
     folder: string | null
     second: string | null
     secondThere: boolean
+    /// Both on one physical drive; null when that cannot be told.
+    sameDisk: boolean | null
     importing: boolean
+    videos: Videos
+}
+
+/// Whether a video may be put on the page at all, and the address its place
+/// in the library goes after; null is the address every file has.
+export type Videos = { play: boolean; base: string | null }
+
+/// A file's place in the library as part of a web address.
+export function within(base: string, path: string): string {
+    return base + path.split("/").map(encodeURIComponent).join("/")
 }
 
 export type Progress = {
@@ -39,7 +51,7 @@ export type Safety = {
     library: Checked
     second: Checked | null
     onlyHere: number
-    sameDisk: boolean
+    sameDisk: boolean | null
 }
 
 export type Mirrored = {
@@ -120,11 +132,14 @@ const plural = (n: number, one: string, many: string) =>
 const files = (n: number) => plural(n, "photo or video", "photos and videos")
 
 export type Verdict = {
-    /// safe: two matching copies. single: one matching copy. behind: the
-    /// second copy lacks some. problem: something did not match. stopped:
-    /// the check did not finish. empty: nothing in the library.
+    /// matched: two matching copies on two drives. unsure: two matching
+    /// copies, on drives that could not be told apart. single: one matching
+    /// copy. samedisk: both on one drive. behind: the second copy lacks some.
+    /// problem: something did not match. stopped: the check did not finish.
+    /// empty: nothing in the library.
     level:
-        | "safe"
+        | "matched"
+        | "unsure"
         | "single"
         | "samedisk"
         | "behind"
@@ -133,15 +148,22 @@ export type Verdict = {
         | "empty"
     title: string
     detail: string
-    /// Whether the window may say photos can be deleted from the iPhone.
-    mayDelete: boolean
+    /// Everything that was checked is as it should be. It says nothing about
+    /// the iPhone.
+    good: boolean
 }
 
-/// What a finished check means, in the words the window shows. This is the
-/// only place that decides whether "safe to delete" is said: it is said only
-/// when every file matched in the library and in the second copy.
+/// Shown with every verdict. The check compares files that were copied. It
+/// cannot see an original that is only in iCloud, so it can never say that
+/// the iPhone may be emptied. See DECISIONS.md, 18.
+export const KEEP =
+    "Do not delete anything from the iPhone because of this check. It only looks at the files that were copied, and cannot see photos whose originals are only in iCloud. With iCloud Photos on, deleting a photo on the iPhone also deletes it from iCloud and your other devices."
+
+/// What a finished check means, in the words the window shows. It says what
+/// was compared and nothing more: no words here may say or hint that photos
+/// can leave the iPhone.
 export function verdict(safety: Safety): Verdict {
-    const { library, second, onlyHere } = safety
+    const { library, second, onlyHere, sameDisk } = safety
     const wrong = library.problems.length + (second?.problems.length ?? 0)
     const total = library.matched + library.adopted
 
@@ -149,8 +171,8 @@ export function verdict(safety: Safety): Verdict {
         return {
             level: "stopped",
             title: "The check was stopped",
-            detail: "Nothing was changed. Run it again to finish; do not delete from the iPhone until it has finished.",
-            mayDelete: false,
+            detail: "Nothing was changed. Run it again to finish.",
+            good: false,
         }
     }
 
@@ -158,8 +180,8 @@ export function verdict(safety: Safety): Verdict {
         return {
             level: "problem",
             title: `${plural(wrong, "file needs", "files need")} a look`,
-            detail: "They are different from when they were copied, or missing. Do not delete anything from the iPhone yet.",
-            mayDelete: false,
+            detail: "They are different from when they were copied, or missing. The list is below.",
+            good: false,
         }
     }
 
@@ -168,7 +190,7 @@ export function verdict(safety: Safety): Verdict {
             level: "empty",
             title: "No photos here yet",
             detail: "Import from the iPhone first, then run the check.",
-            mayDelete: false,
+            good: false,
         }
     }
 
@@ -176,8 +198,8 @@ export function verdict(safety: Safety): Verdict {
         return {
             level: "single",
             title: `${files(total)} checked, in one place`,
-            detail: "Every file matches. But this is the only copy: if this disk fails, they are gone. Make the second copy before deleting from the iPhone.",
-            mayDelete: false,
+            detail: "Every file matches. But this is the only copy: if this drive fails, they are gone. Make a second copy on another drive.",
+            good: false,
         }
     }
 
@@ -186,24 +208,33 @@ export function verdict(safety: Safety): Verdict {
             level: "behind",
             title: `${files(onlyHere)} not in the second copy yet`,
             detail: "Press Update second copy, then check again.",
-            mayDelete: false,
+            good: false,
         }
     }
 
-    if (safety.sameDisk) {
+    if (sameDisk === true) {
         return {
             level: "samedisk",
-            title: `${files(total)} checked, but both copies are on one disk`,
-            detail: "Every file matches in both folders. But they are on the same disk: if it fails, both copies are gone. Put the second copy on a different disk before deleting from the iPhone.",
-            mayDelete: false,
+            title: `${files(total)} checked, but both copies are on one drive`,
+            detail: "Every file matches in both folders. But they are on the same physical drive: if it fails, both copies are gone. Put the second copy on another drive.",
+            good: false,
+        }
+    }
+
+    if (sameDisk !== false) {
+        return {
+            level: "unsure",
+            title: `${files(total)} copied, both copies match`,
+            detail: "Every file was read back from both folders. This computer cannot tell whether they are on two physical drives: make sure they are, because one drive that fails takes everything on it.",
+            good: false,
         }
     }
 
     return {
-        level: "safe",
-        title: `${files(total)} safe in two places`,
-        detail: "Every file was read back from both disks and matches. Photos the import window shows as imported can be deleted from the iPhone.",
-        mayDelete: true,
+        level: "matched",
+        title: `${files(total)} copied, both copies match`,
+        detail: "Every file was read back from two different drives and is the same as when it was copied.",
+        good: true,
     }
 }
 
