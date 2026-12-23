@@ -203,7 +203,7 @@ export function verdict(safety: Safety): Verdict {
         return {
             level: "single",
             title: `${files(total)} checked, in one place`,
-            detail: "Every file matches. But this is the only copy: if this drive fails, they are gone. Make a second copy on another drive.",
+            detail: "Every file matches. But there is no second copy yet, or its drive is not plugged in. One drive can fail, so keep the photos where they came from as well.",
             good: false,
         }
     }

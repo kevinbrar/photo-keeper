@@ -26,6 +26,27 @@
   bytes are counted in a test).
 - An import killed at any moment leaves no empty file under a photo's name.
 
+- On a real Hyprland desktop with an NVIDIA card (22 December 2026, generated
+  files): photos by month, HEIC, H.264 and 4K 10-bit HEVC playing to the end
+  with sound, and the check with only a library.
+- A library on NTFS through Linux's `ntfs3`, tested in a virtual machine with
+  this computer's kernel and the mount options udisks uses: a taken name is
+  refused, read-backs come from the drive, a 4.5 GB file, the databases, names
+  as iPhones give them, and nearly all Rust tests (the few that cannot run
+  there make file names with a colon or need this folder). Names there keep
+  their letter case and two that differ only in case are two files.
+- A drive that is not mounted, or only for reading, is said at once and nothing
+  is written (DECISIONS.md, 22).
+
+## Installed on Linux
+
+`scripts/install-linux.sh` builds this folder and installs it for the current
+user: `~/.local/bin/photo-keeper` and an entry in the app launcher. Run it again
+to update, after `git pull`. `scripts/install-linux.sh --uninstall` uninstalls it;
+photos and settings stay. Settings are in
+`~/.config/com.kevinbrar.photokeeper/`, the log in
+`~/.local/share/com.kevinbrar.photokeeper/logs/`.
+
 ## Do not hand out v0.1.0
 
 The draft release v0.1.0 on GitHub was built before all of this. Its old
@@ -40,7 +61,8 @@ lose them. It is not published. Nobody should be given its installers.
 - A real iPhone on a real Mac and a real Windows PC (see below).
 - The Mac and Windows installers (built by pushing a version tag).
 - Video thumbnails and HEIC display on Windows and macOS webviews.
-- Sound in videos: the test runs had no sound output.
+- What an iPhone does on Linux: `usbmuxd` is started by its udev rule when one
+  is plugged in, and the app then finds its socket. Not seen with a phone yet.
 - Whether two folders share a drive on macOS and Windows: not built. The app
   says it cannot tell. `src-tauri/src/disks.rs` says what to ask there.
 - What is only in iCloud: the app cannot see it, so it never says photos can

@@ -343,3 +343,35 @@ fn two_disks_of_one_box_cannot_be_told_apart() {
     assert_eq!(f.ask("/mnt/sdx", "/mnt/sdy"), None);
     assert_eq!(f.ask("/mnt/sdx", "/mnt/sdz"), Some(false));
 }
+
+#[test]
+fn a_drives_place_without_its_drive_is_noticed() {
+    use super::nothing_mounted;
+    let mut f = base();
+    f.mount("/run", "tmpfs", "tmpfs");
+    f.mount("/run/media", "tmpfs", "tmpfs");
+    let away = |f: &Fake, folder: &str| {
+        fs::write(f.root.join("proc/self/mountinfo"), &f.mounts).unwrap();
+        nothing_mounted(&f.root, Path::new(folder))
+    };
+    for folder in [
+        "/run/media/me/Slow",
+        "/run/media/me/Slow/Photos",
+        "/media/me/Slow",
+        "/mnt/slow/Photos",
+    ] {
+        assert!(away(&f, folder), "{folder}");
+    }
+    // A home folder needs no drive, and neither does a name that only looks so.
+    for folder in ["/home/me/Pictures", "/mntx/Photos", "/"] {
+        assert!(!away(&f, folder), "{folder}");
+    }
+
+    f.mount("/run/media/me/Slow", "ntfs3", "/dev/sda1");
+    f.mount("/mnt", "ext4", "/dev/sda1");
+    assert!(!away(&f, "/run/media/me/Slow/Photos"));
+    assert!(!away(&f, "/run/media/me/Slow"));
+    assert!(!away(&f, "/mnt/slow/Photos"));
+    // Another drive beside it is not this one.
+    assert!(away(&f, "/run/media/me/Slow2/Photos"));
+}

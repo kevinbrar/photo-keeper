@@ -57,6 +57,8 @@ fn a_mac_label_beside_a_photo_is_no_photo() {
     fs::write(dir.join("._IMG_0001.JPG"), b"\x00\x05\x16\x07\x00\x02\x00\x00").unwrap();
     fs::write(dir.join("._mine.JPG"), b"a photo of that name").unwrap();
     fs::write(dir.join(".Trashes/IMG_0002.JPG"), b"thrown away").unwrap();
+    fs::create_dir_all(dir.join("$RECYCLE.BIN/S-1-5")).unwrap();
+    fs::write(dir.join("$RECYCLE.BIN/S-1-5/$RABC.JPG"), b"thrown away").unwrap();
 
     let mut names: Vec<_> = items(&dir).unwrap().into_iter().map(|item| item.path).collect();
     names.sort();

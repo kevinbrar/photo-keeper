@@ -21,7 +21,7 @@ use crate::{
     Context,
     disks::same_drive,
     land::land,
-    library::{Imported, room},
+    library::{Imported, room, there},
     phone::MEDIA,
 };
 
@@ -320,12 +320,11 @@ fn respelled<'a>(
 }
 
 /// Every photo and video in the folder, newest first. Hidden folders are
-/// passed over, where systems keep what was thrown away. The scratch files of
+/// passed over, where systems keep what was thrown away, and so is Windows'
+/// bin, which is at the top of every drive it has used. The scratch files of
 /// a copy do not end like a photo.
 pub fn items(folder: &Path) -> Result<Vec<Item>, String> {
-    if !folder.is_dir() {
-        return Err("cannot find the folder".into());
-    }
+    there(folder)?;
 
     let mut found = Vec::new();
     let mut waiting = vec![folder.to_path_buf()];
@@ -339,7 +338,8 @@ pub fn items(folder: &Path) -> Result<Vec<Item>, String> {
             let Ok(meta) = entry.metadata() else { continue };
 
             if meta.is_dir() {
-                if !name.to_string_lossy().starts_with('.') {
+                let name = name.to_string_lossy();
+                if !name.starts_with('.') && !name.eq_ignore_ascii_case("$RECYCLE.BIN") {
                     waiting.push(path);
                 }
                 continue;
@@ -560,9 +560,7 @@ pub fn mirror(
     cancel: &AtomicBool,
     mut progress: impl FnMut(&Progress),
 ) -> Result<Mirrored, String> {
-    if !to.is_dir() {
-        return Err("cannot find the folder for the second copy".into());
-    }
+    there(to).map_err(|reason| format!("the second copy: {reason}"))?;
 
     apart(from, to)?;
 
@@ -825,7 +823,7 @@ pub fn safety(
 ) -> Result<Safety, String> {
     let library = check(folder, cancel, |at| progress("library", at))?;
 
-    let second = second.filter(|path| path.is_dir() && !library.stopped);
+    let second = second.filter(|path| there(path).is_ok() && !library.stopped);
     let Some(second) = second else {
         return Ok(Safety {
             library,

@@ -63,7 +63,11 @@ test("empty library", () => {
 })
 
 test("no second copy", () => {
-    check(safety({ second: null, sameDisk: null }), "single")
+    const v = check(safety({ second: null, sameDisk: null }), "single")
+    // The library alone is no reason to let go of where the photos came from.
+    assert.match(v.detail, /no second copy yet/)
+    assert.match(v.detail, /keep the photos where they came from/)
+    assert.doesNotMatch(v.title + v.detail, /both copies match/)
 })
 
 test("second copy behind", () => {

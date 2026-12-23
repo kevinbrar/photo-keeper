@@ -451,7 +451,10 @@ async fn use_suggested_destination(app: AppHandle) {
     };
 
     // If it cannot be made, opening it says so, as for any missing folder.
-    let _ = fs::create_dir_all(&path);
+    // Never where a drive should be: that folder would be on the system disk.
+    if !disks::drive_away(&path) {
+        let _ = fs::create_dir_all(&path);
+    }
     choose_folder(&app, path)
 }
 
@@ -658,7 +661,9 @@ fn places(app: &AppHandle) -> Places {
     let second = Remembered::read(app).unwrap_or_default().second;
 
     Places {
-        second_there: second.as_ref().is_some_and(|path| path.is_dir()),
+        second_there: second
+            .as_ref()
+            .is_some_and(|path| library::there(path).is_ok()),
         same_disk: folder
             .as_deref()
             .zip(second.as_deref())
@@ -1373,6 +1378,14 @@ pub fn run() {
         .on_window_event(|window, event| {
             if window.label() == "main" {
                 dropped(window.app_handle(), event);
+                // Back from mounting the drive, perhaps.
+                if matches!(event, tauri::WindowEvent::Focused(true)) {
+                    let app = window.app_handle();
+                    let broken = held(app).state.retry_folder();
+                    if let Some(folder) = broken {
+                        spawn(read(app.clone(), folder));
+                    }
+                }
             }
             closing(window, event)
         })

@@ -31,6 +31,21 @@ pub fn same_drive(a: &Path, b: &Path) -> Option<bool> {
     None
 }
 
+/// Whether a folder is where Linux puts drives that come and go, but no drive
+/// is mounted there now. If the folder exists all the same, it is one on the
+/// system disk with the drive's name, and photos put in it are not on the
+/// drive. False elsewhere: macOS and Windows take the place away with the drive.
+pub fn drive_away(folder: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    return linux::nothing_mounted(Path::new("/"), folder);
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = folder;
+        false
+    }
+}
+
 /// Whether both are on one mounted volume, which is one drive at most.
 #[cfg(unix)]
 fn one_volume(a: &Path, b: &Path) -> bool {
@@ -74,6 +89,24 @@ mod linux {
         // A network share is not known either: this computer may be the
         // server, or a virtual machine on it.
         (ours.known() && theirs.known()).then_some(false)
+    }
+
+    /// Only for the places where drives are mounted; `root` as in `one_drive`.
+    pub fn nothing_mounted(root: &Path, folder: &Path) -> bool {
+        // A link may lead there from anywhere. One that leads nowhere is as
+        // good as a missing folder, which is asked about elsewhere.
+        let folder = folder.canonicalize().unwrap_or_else(|_| folder.into());
+        let Some(place) = ["/run/media", "/media", "/mnt"]
+            .into_iter()
+            .find(|place| folder.starts_with(place))
+        else {
+            return false;
+        };
+        let mounts = mounts(root);
+        // /run/media only holds the folders drives are mounted in.
+        holding(&mounts, &folder).is_some_and(|mount| {
+            !mount.point.starts_with(place) || mount.point == Path::new("/run/media")
+        })
     }
 
     /// Whether the mount found for a path is the one the kernel uses for it. A

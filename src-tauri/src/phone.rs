@@ -1306,6 +1306,9 @@ pub async fn copy_all(
         let destination = destination.to_path_buf();
 
         move || {
+            // The drive may have gone since the folder was read.
+            crate::library::there(&destination)?;
+
             // Before anything is written: another import into this folder, from
             // another window, user or computer, would fetch the same photos.
             let Some(lock) = lock_folder(&destination)? else {

@@ -135,8 +135,9 @@
                 </p>
             {:else}
                 <p class="text-muted">
-                    One disk can fail. Choose a folder on a different disk, and
-                    every photo is kept there as well.
+                    Not set up yet: the photos are only in the library. One disk
+                    can fail. Choose a folder on a different disk, and every
+                    photo is kept there as well.
                 </p>
             {/if}
             <div class="flex flex-wrap gap-2">
@@ -167,7 +168,11 @@
         </section>
 
         <section class="card">
-            <h2>2. Check both copies</h2>
+            <h2>
+                2. {places?.secondThere
+                    ? "Check both copies"
+                    : "Check the library"}
+            </h2>
             <p class="text-muted">
                 {#if places?.readsDrive}
                     Reads every photo and video back from the drives and
