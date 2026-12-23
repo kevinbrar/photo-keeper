@@ -57,6 +57,10 @@ export type Roll =
           /// Photos and videos Photos shows that are not here to be copied,
           /// of any date and kind; null when they could not be counted.
           away: number | null
+          /// Photos and videos on the phone that are in Recently Deleted, of
+          /// any date and kind, imported before or not. Null when Photos was not
+          /// read.
+          deleted: number | null
           /// New files of each kind in the range, whatever the folder takes.
           /// Edits are counted with their photo.
           counts: Counts
@@ -86,6 +90,9 @@ export type Report = {
     /// The dates it was asked for, and what was away when it began.
     range: Range
     away: number | null
+    /// What it left in Recently Deleted, and new in the Hidden album.
+    deleted: number | null
+    hidden: number
 } & (
     | { end: "done" }
     | { end: "stopped" }
@@ -326,6 +333,8 @@ export type Screen =
           detail: string
           /// What is in Photos but not on the iPhone, when something is.
           away: string | null
+          /// What it leaves in Recently Deleted and the Hidden album.
+          held: string | null
           badge: "done"
           /// Check again waits: an update is installing.
           blocked: boolean
@@ -350,6 +359,8 @@ export type Screen =
               text: string
               again?: true
           } | null
+          /// What it leaves in Recently Deleted and the Hidden album.
+          held: string | null
       }
     | {
           screen: "importing"
@@ -365,6 +376,8 @@ export type Screen =
           dates: string
           /// What is in Photos but not on the iPhone, when something is.
           away: string | null
+          /// What it leaves in Recently Deleted and the Hidden album.
+          held: string | null
           detail: string
           /// What the machine said, when the run failed or a file would not
           /// copy.
@@ -502,6 +515,17 @@ export function awayWords(away: number | null) {
     return away === 1
         ? "1 more in Photos is not copied. Its original is most likely only in iCloud."
         : `${count(away)} more in Photos are not copied. Their originals are most likely only in iCloud.`
+}
+
+/// What is on the iPhone and left there on purpose: unsaid, thousands of
+/// photos missing from the count look like a broken import. Short, to fit
+/// under Import in the smallest window.
+export function heldWords(deleted: number | null, hidden: number) {
+    const held = [
+        deleted ? `${count(deleted)} in Recently Deleted` : null,
+        hidden ? `${count(hidden)} hidden` : null,
+    ].filter(Boolean)
+    return held.length > 0 ? `Left out: ${held.join(", ")}.` : null
 }
 
 /// Up to date compares the selection with the folder's history. A file
@@ -868,6 +892,10 @@ export function screen(flow: Flow): Screen {
               : roll.missed > 0
                 ? `${count(roll.missed)} ${roll.missed === 1 ? "edit or iCloud original" : "edits or iCloud originals"} could not be read.`
                 : null
+    const hidden =
+        roll?.roll === "done" && !folder.takes.includes("hidden")
+            ? roll.hidden
+            : 0
     const nothingNew = roll?.roll === "done" && roll.new.files === 0
 
     // What the last run did outranks what the cable is doing now: pulling the
@@ -881,6 +909,9 @@ export function screen(flow: Flow): Screen {
             installing(flow),
             cannotSelect,
             unseen,
+            roll?.roll === "done"
+                ? heldWords(roll.deleted, hidden)
+                : heldWords(run.deleted, run.hidden),
         )
 
     if (need) return { screen: "prompt", said: need }
@@ -972,6 +1003,7 @@ export function screen(flow: Flow): Screen {
                       ? "Favorites up to date"
                       : "Up to date",
             away: awayWords(roll.away),
+            held: heldWords(roll.deleted, hidden),
             badge: "done",
             blocked: installing(flow),
             detail: `${history(roll.all.items, flow.favoritesOnly)}${last === null ? "" : `\nThe last import was ${since(last)}.`}`,
@@ -988,6 +1020,7 @@ export function screen(flow: Flow): Screen {
         bytes: roll.new.bytes,
         details: breakdown(roll.new),
         dates: takenWhen(flow.range),
+        held: heldWords(roll.deleted, hidden),
         warning: blocked
             ? {
                   tone: "note",
@@ -1085,6 +1118,7 @@ function report(
     blocked: boolean,
     cannotSelect: string | null,
     unseen: string | null,
+    held: string | null,
 ): Extract<Screen, { screen: "done" }> {
     const { imported, trouble, bytes, seconds } = run
     const left = roll?.roll === "done" && !cannotSelect ? roll.new.items : null
@@ -1136,6 +1170,7 @@ function report(
                   : "Import",
         other: other && { udid: other.udid, name: other.name },
         away: awayWords(roll?.roll === "done" ? roll.away : run.away),
+        held,
         dates: takenWhen(run.range),
     } as const
 

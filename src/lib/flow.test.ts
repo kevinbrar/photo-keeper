@@ -58,6 +58,7 @@ const read = (
     undated,
     missed,
     away: 0,
+    deleted: 0,
     counts: kinds(fresh),
     hidden: 0,
 })
@@ -95,6 +96,8 @@ const finished = (changes: Partial<Report> = {}): Flow["run"] =>
         details: "",
         range: { range: "everything" },
         away: 0,
+        deleted: 0,
+        hidden: 0,
         ...changes,
     }) as Flow["run"]
 
@@ -1167,5 +1170,64 @@ describe("photos whose originals are not on the iPhone", () => {
         )
         assert.ok(full.screen === "ready")
         assert.equal(full.warning?.tone, "space")
+    })
+})
+
+describe("photos left in Recently Deleted and the Hidden album", () => {
+    const held = (deleted: number | null, hidden = 0, fresh = 0) => ({
+        ...read(fresh),
+        deleted,
+        hidden,
+    })
+    const said = (of: Flow) => {
+        const shown = screen(of)
+        assert.ok("held" in shown, shown.screen)
+        return shown.held
+    }
+
+    test("the number is said before, after and without an import", () => {
+        const words = /^Left out: 1,?250 in Recently Deleted\.$/
+        assert.match(said(flow({ roll: held(1250) })) ?? "", words)
+        assert.match(said(flow({ roll: held(1250, 0, 3) })) ?? "", words)
+        assert.match(
+            said(flow({ run: finished(), roll: held(1250) })) ?? "",
+            words,
+        )
+        assert.equal(
+            said(flow({ roll: held(1) })),
+            "Left out: 1 in Recently Deleted.",
+        )
+    })
+
+    test("none, or not known, shows no line", () => {
+        for (const n of [0, null])
+            for (const fresh of [0, 3])
+                assert.equal(said(flow({ roll: held(n, 0, fresh) })), null)
+        assert.equal(said(flow({ run: finished(), roll: held(0) })), null)
+    })
+
+    test("a disk that is too small does not hide it", () => {
+        const of = flow({ roll: held(9, 0, 3), folder: folder({ free: 1 }) })
+        assert.match(said(of) ?? "", /9 in Recently Deleted/)
+    })
+
+    test("a report says it with the phone gone", () => {
+        const run = finished({ deleted: 9, hidden: 2 })
+        assert.equal(
+            said(flow({ run, source: missing, roll: null })),
+            "Left out: 9 in Recently Deleted, 2 hidden.",
+        )
+    })
+
+    test("hidden photos are said only while the folder leaves them", () => {
+        assert.equal(
+            said(flow({ roll: held(0, 12, 3) })),
+            "Left out: 12 hidden.",
+        )
+        const takes = [...folder().takes, "hidden" as const]
+        assert.equal(
+            said(flow({ roll: held(0, 12, 3), folder: folder({ takes }) })),
+            null,
+        )
     })
 })

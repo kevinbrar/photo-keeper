@@ -46,6 +46,11 @@
   in iCloud, are counted and said. Tested with
   made-up databases; the number has not been compared with a real iPhone's
   Photos app yet. The log has it, under "Photos shows".
+- The import window says how many photos and videos on the iPhone an import
+  does not take because they are in Recently Deleted, or hidden while Hidden
+  album is off.
+  Recently Deleted includes those imported before they were deleted. Tested with
+  made-up databases.
 
 ## Installed on Linux
 

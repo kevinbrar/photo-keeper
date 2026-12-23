@@ -417,6 +417,9 @@ pub struct Walked {
     /// their originals are most likely only in iCloud. None when they could
     /// not be counted.
     pub away: Option<usize>,
+    /// Photos and videos on the phone that are in Recently Deleted, which no
+    /// import takes. None when Photos' record could not be read.
+    pub deleted: Option<usize>,
     /// Photos can tell us dates without saying which files are favorites.
     pub favorites_available: bool,
 }
@@ -942,6 +945,8 @@ impl Report {
             name: String::new(),
             range: Range::Everything,
             away: None,
+            deleted: None,
+            hidden: 0,
             details: String::new(),
         }
     }
@@ -989,6 +994,10 @@ pub enum Run {
         range: Range,
         #[serde(skip)]
         away: Option<usize>,
+        #[serde(skip)]
+        deleted: Option<usize>,
+        #[serde(skip)]
+        hidden: usize,
     },
     Finished(Report),
 }
@@ -1020,6 +1029,10 @@ pub struct Report {
     /// may have left, and its camera roll with it.
     pub range: Range,
     pub away: Option<usize>,
+    /// `Walked::deleted` as it began, and how many new photos and videos of
+    /// its dates and kinds it left in the Hidden album.
+    pub deleted: Option<usize>,
+    pub hidden: usize,
 }
 
 /// What a run's details start with: what ran, on what, where the dates came
@@ -1225,6 +1238,10 @@ pub enum RollView {
         /// Photos and videos Photos shows that are not here to be copied, of
         /// any date and kind; none when they could not be counted.
         away: Option<usize>,
+        /// Photos and videos on the phone that are in Recently Deleted, of
+        /// any date and kind, imported before or not. None when Photos was not
+        /// read.
+        deleted: Option<usize>,
         /// New files of each kind in the range, whatever the folder takes:
         /// what each choice under Media types would add. Edits are counted
         /// with their photo.
@@ -2103,7 +2120,21 @@ impl State {
             about: about(version, walked.undated.as_deref(), self.range),
         };
         let name = name.clone();
-        let away = walked.away;
+        let (away, deleted) = (walked.away, walked.deleted);
+        let takes = facts.settings.takes;
+        let hidden = if takes.hidden() {
+            0
+        } else {
+            items(
+                wanted(
+                    walked.selected(self.favorites_only),
+                    takes.with_hidden(true),
+                    self.range,
+                    &facts.keys,
+                )
+                .filter(|file| file.hidden),
+            )
+        };
 
         // The phone imports into this folder from now on.
         self.folders
@@ -2126,6 +2157,8 @@ impl State {
             name,
             range: self.range,
             away,
+            deleted,
+            hidden,
         });
 
         Some(import)
@@ -2159,15 +2192,22 @@ impl State {
                 End::Done => report.trouble.is_some(),
                 _ => false,
             };
-        let (name, range, away) = match &self.run {
+        let (name, range, away, deleted, hidden) = match &self.run {
             Some(Run::Copying {
-                name, range, away, ..
-            }) => (name.clone(), *range, *away),
-            _ => (String::new(), Range::Everything, None),
+                name,
+                range,
+                away,
+                deleted,
+                hidden,
+                ..
+            }) => (name.clone(), *range, *away, *deleted, *hidden),
+            _ => (String::new(), Range::Everything, None, None, 0),
         };
         let report = Report {
             range,
             away,
+            deleted,
+            hidden,
             ..report
         };
         let report = if unplugged {
@@ -2371,6 +2411,7 @@ impl State {
             favorites_available: walked.favorites_available,
             missed: walked.missed,
             away: walked.away,
+            deleted: walked.deleted,
             counts: counts(
                 fresh
                     .iter()
@@ -2921,11 +2962,14 @@ mod tests {
         };
         state.set_range(everything);
         let at = ticket(&state);
-        let roll = vec![media("/DCIM/100APPLE/IMG_0001.HEIC", 1)];
+        let mut hidden = media("/DCIM/100APPLE/IMG_0002.HEIC", 1);
+        hidden.hidden = true;
+        let roll = vec![media("/DCIM/100APPLE/IMG_0001.HEIC", 1), hidden];
         state.roll_read(
             at,
             Ok(Walked {
                 away: Some(4120),
+                deleted: Some(3),
                 ..walked(roll)
             }),
         );
@@ -2942,6 +2986,23 @@ mod tests {
         };
         assert!(report.range == everything);
         assert_eq!(report.away, Some(4120));
+        assert_eq!((report.deleted, report.hidden), (Some(3), 1));
+    }
+
+    /// A folder that takes the Hidden album leaves none of it, so its report
+    /// says none was left.
+    #[test]
+    fn a_report_of_a_folder_that_takes_hidden_leaves_none() {
+        let mut state = state(vec![phone("a")]);
+        open(&mut state, takes_hidden());
+        let at = ticket(&state);
+        state.roll_read(at, Ok(walked(roll_with_a_hidden_photo())));
+        assert!(state.start_import().is_some());
+        state.copied(finished(), "", Path::new("/tmp/x"), Ok(takes_hidden()));
+        let Some(Run::Finished(report)) = &state.run else {
+            panic!("no report");
+        };
+        assert_eq!(report.hidden, 0);
     }
 
     /// The range goes by the day a photo was taken, as its name does, and never
@@ -3360,6 +3421,7 @@ mod tests {
             undated: None,
             missed: 0,
             away: Some(0),
+            deleted: Some(0),
             favorites_available: true,
         }
     }
@@ -3369,6 +3431,7 @@ mod tests {
         Walked {
             undated: Some("Photos.sqlite is missing".into()),
             away: None,
+            deleted: None,
             favorites_available: false,
             ..walked(media)
         }
@@ -3402,6 +3465,8 @@ mod tests {
             udid: "a".into(),
             range: Range::Everything,
             away: None,
+            deleted: None,
+            hidden: 0,
             name: String::new(),
             details: String::new(),
         }
@@ -4620,6 +4685,7 @@ mod tests {
             at,
             Ok(Walked {
                 away: Some(4120),
+                deleted: Some(1250),
                 ..walked(roll())
             }),
         );

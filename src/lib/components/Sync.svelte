@@ -795,6 +795,7 @@
                             <Reason reason={view.reason} />
                         {/if}
                         {@render away(view.away)}
+                        {@render held(view.held, view.away)}
                         {#if view.badge === "done"}
                             {@render icloud()}
                         {/if}
@@ -811,7 +812,15 @@
                                 {copied ? "Copied" : "Copy details"}
                             </HelpLink>
                         </div>
-                        <div class="mt-6 flex items-center gap-2">
+                        <!-- Closer when all there is to say is said, to fit the
+                             smallest window. -->
+                        <div
+                            class="flex items-center gap-2 {view.reason &&
+                            view.away &&
+                            view.held
+                                ? 'mt-2'
+                                : 'mt-6'}"
+                        >
                             {#if view.next === "continue" || view.next === "later" || view.next === "counting"}
                                 <Button
                                     variant="main"
@@ -860,6 +869,7 @@
                             {view.detail}
                         </p>
                         {@render away(view.away)}
+                        {@render held(view.held, view.away)}
                         <div class="mt-6 flex items-center gap-2">
                             <Button
                                 variant="secondary"
@@ -904,6 +914,16 @@
                         {/if}
                     </p>
                 {/if}
+                {#if view.screen === "ready" && view.held}
+                    <!-- Close under a warning, to be seen in the smallest window. -->
+                    <p
+                        class="text-sm text-balance text-muted {view.warning
+                            ? '-mt-2'
+                            : 'mt-4'} mb-2"
+                    >
+                        {view.held}
+                    </p>
+                {/if}
             </div>
         </div>
     </div>
@@ -913,6 +933,16 @@
 {#snippet away(text: string | null)}
     {#if text}
         <p class="mt-3 text-sm font-medium text-balance text-orange-11">
+            {text}
+        </p>
+    {/if}
+{/snippet}
+
+<!-- Left on the iPhone on purpose: said quietly, as nothing went wrong. Close
+     under what is away, to fit the smallest window. -->
+{#snippet held(text: string | null, away: string | null)}
+    {#if text}
+        <p class="text-sm text-balance text-muted {away ? '' : 'mt-3'}">
             {text}
         </p>
     {/if}
