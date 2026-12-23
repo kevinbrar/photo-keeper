@@ -14,7 +14,8 @@ change that look.
    overwrites a file in the library or the second copy.
 2. Never delete from the iPhone. She does that in the Photos app.
 3. Never say "safe to delete" unless every file matched its checksum in the
-   library and in a second copy on another disk.
+   library and in a second copy on another disk. Until the app can also check
+   what is only in iCloud, it never says it at all (DECISIONS.md, 18).
 4. Work the same on macOS and Windows, from the same drive.
 5. No subscription, no account, no server that has to stay on.
 

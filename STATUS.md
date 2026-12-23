@@ -9,14 +9,29 @@
 - The second copy can take over as the library: once it holds every photo,
   "Update second copy" adds what the library has imported to the second
   copy's `rollport-library.db` (11 Rust tests).
-- The "safe to delete" wording: 8 tests.
-- Library window: photos by month, year jump, full-size view, HEIC decoding.
+- What the check says, and that no words anywhere in the window or the README
+  invite deleting from the iPhone (`verdict*.test.ts`, `words.test.ts`).
+- Two folders on one physical drive are noticed on Linux: partitions,
+  encryption, LVM, RAID, btrfs, disk images (`src-tauri/src/disks/`).
+- Library window: photos by month, year jump, full-size view; JPEG, PNG, WebP
+  and HEIC; a damaged or empty file shows its name.
+- Videos on Linux with the packages in the README: H.264, HEVC, and a
+  generated 4K 10-bit portrait clip like an iPhone's play and have small
+  pictures. Without the packages: the name and "Cannot preview", no crash. A
+  page that is killed comes back.
+- 2,011 files: first pictures in about half a second; the small pictures after
+  a jump past 2,000 photos in about 3 seconds.
 
 ## Not yet checked
 
 - A real iPhone on a real Mac and a real Windows PC (see below).
 - The Mac and Windows installers (built by pushing a version tag).
 - Video thumbnails and HEIC display on Windows and macOS webviews.
+- Sound in videos: the test runs had no sound output.
+- Whether two folders share a drive on macOS and Windows: not built. The app
+  says it cannot tell. `src-tauri/src/disks.rs` says what to ask there.
+- What is only in iCloud: the app cannot see it, so it never says photos can
+  leave the iPhone.
 - A library of 100–200 GB: speed of the check and of scrolling.
 
 ## First run with the real iPhone
@@ -26,19 +41,34 @@
    count matches the phone and open a few photos and a video from the folder.
 3. Import everything. Note the time, and any files listed as not copied.
 4. Choose a second-copy folder on another disk, Update second copy, Check now.
-   Expect "safe in two places" and the file count to equal the import's.
+   Expect "copied, both copies match" and the file count to equal the
+   import's.
 5. Unplug the drive, plug it back in, Check now again (this read is from the
    disk for certain).
 6. Independent check: in a terminal, `shasum -a 256` (Mac) or
    `Get-FileHash` (Windows) on three files, compared with their rows in
    `photo-keeper-checksums.db`.
-7. Delete a handful of already-imported photos on the phone, plug in again,
-   and confirm the app does not offer or lose anything.
-8. Only then delete in bulk on the phone.
+
+Delete nothing from the iPhone in this test, whatever the app says.
 
 ## Next
 
+- Find photos whose originals are only in iCloud. Until then the iPhone keeps
+  everything.
+- The same-drive question on macOS.
 - Albums or favourites, if she asks.
+
+## Known advisories in dependencies
+
+- JavaScript, 5 (1 high, 1 moderate, 3 low): SvelteKit and its `cookie`,
+  which pnpm installs as an optional part of `runed` (through `bits-ui`). They
+  are about SvelteKit's web server. This app has none, and nothing of SvelteKit
+  is in the built window.
+- Rust, 1: `rsa` (RUSTSEC-2023-0071, a timing leak), which `idevice` uses to
+  pair with the iPhone. The fix is in `rsa` 0.10, which `idevice` does not take
+  yet. It **is** in the app; using it would take someone timing the pairing on
+  this computer or its cable. `chrono` is marked unmaintained, without a known
+  hole.
 
 ## Do the tests catch bugs?
 

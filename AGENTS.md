@@ -5,8 +5,7 @@ Read this first, then MISSION.md and DECISIONS.md.
 ## Who you are helping
 
 The person using this app is not a programmer. She plugs in her iPhone, copies
-her photos to a drive, and wants to feel sure they are safe before she deletes
-them from the phone. She will ask for things like "make it blue", "bigger
+her photos to a drive, and wants to feel sure the copies are good. She will ask for things like "make it blue", "bigger
 photos", "where is the button for the second copy", or "walk me through
 importing". Answer in plain words, without jargon, and make the change for her.
 
@@ -18,12 +17,13 @@ copied or checked.
 1. Plug the iPhone into the computer with a cable, unlock it, tap **Trust**.
 2. Open Photo Keeper. The small window shows how many photos are new. Press
    **Import** and wait for it to finish.
-3. Press **Photos & safety**, open the **Safety check** tab.
+3. Press **Photos & copies**, open the **Check copies** tab.
 4. If the second copy's drive is plugged in, press **Update second copy**.
 5. Press **Check now** and read the result to her exactly as the app words it.
-6. Only if it says **safe in two places** may she delete from the iPhone: in the
-   Photos app, then in Recently Deleted. Never tell her it is safe on your own
-   judgement; the app's check is the only thing that decides.
+6. Never tell her she can delete photos from the iPhone, whatever the app says.
+   The check compares the files that were copied. It cannot see originals that
+   are only in iCloud, and with iCloud Photos on, deleting on the iPhone deletes
+   from iCloud too. If she asks, tell her that and send her to Kevin.
 
 If the phone is not found: unlock it, tap Trust, try another cable or port. On
 Windows the "Apple Devices" app from the Microsoft Store must be installed.
@@ -35,9 +35,9 @@ These files decide how the app looks and reads. Change them when she asks.
 | What she wants                         | Where                                                         |
 | -------------------------------------- | ------------------------------------------------------------- |
 | Colours, photo size, spacing, corners  | `src/theme.css`                                               |
-| Layout of the library window, the tabs | `src/routes/library/+page.svelte`                             |
+| Layout of the library window, the tabs | `src/Library.svelte`                                          |
 | One photo in the grid                  | `src/lib/components/Tile.svelte`                              |
-| Layout and wording of the safety page  | `src/lib/components/Safe.svelte` (not the verdict; see below) |
+| Layout and wording of the check page   | `src/lib/components/Safe.svelte` (not the verdict; see below) |
 | Grouping (by month, by year…), sorting | `byMonth` in `src/lib/library.ts`, with a test                |
 | App-wide colours and buttons           | `src/design.css`                                              |
 
@@ -49,8 +49,9 @@ add a database or change the Rust side for it.
 
 - Anything in `src-tauri/` (the Rust side: talking to the iPhone, copying,
   checksums, the second copy, the check).
-- `verdict()` in `src/lib/library.ts` and its tests: the one place that decides
-  whether the app says photos are safe to delete.
+- `verdict()` and `KEEP` in `src/lib/library.ts` and their tests: the one place
+  that decides what the app says about the copies. No words anywhere in the app
+  may say or hint that photos can be deleted from the iPhone (DECISIONS.md, 18).
 - `.github/`, `lefthook.yml`, this file, MISSION.md and DECISIONS.md.
 - Never add anything that deletes, moves, renames or overwrites a file in the
   library or the second copy, or that deletes from the iPhone.
