@@ -1398,10 +1398,7 @@ pub async fn copy_all(
                 crate::note(app, &format!("cannot date {}: {reason}", file.name));
             }
 
-            let proof = match &outcome {
-                Ok(Copied::Fetched(proof) | Copied::Undated(proof, _)) => Some(proof.clone()),
-                _ => None,
-            };
+            let proof = outcome.as_ref().ok().map(|copied| copied.proof().clone());
             // The checksum first: a file the folder calls imported always
             // has one.
             let record = |file: &Media| {
@@ -1593,7 +1590,7 @@ impl<'a> Tally<'a> {
             // It was already on disk but the folder had never been told.
             // Recording it is what stops it being offered as new for ever.
             // Its bytes streamed when they were compared.
-            Ok(Copied::Already) => Ok(true),
+            Ok(Copied::Already(_)) => Ok(true),
             Err(Failed::Folder(reason)) => Err(reason),
             // What fits is copied; the rest waits for space. Not a failure,
             // and not the end: the files in flight finish, and a smaller one
@@ -1775,7 +1772,17 @@ pub enum Copied {
     /// kept: the folder knows it by its key, and the photo is whole.
     Undated(Proof, String),
     /// The same bytes were already on disk, and the folder can record them.
-    Already,
+    Already(Proof),
+}
+
+impl Copied {
+    /// Every way of having a file has a checksum of what the phone sent, so
+    /// none can be recorded without.
+    fn proof(&self) -> &Proof {
+        match self {
+            Copied::Fetched(proof) | Copied::Undated(proof, _) | Copied::Already(proof) => proof,
+        }
+    }
 }
 
 /// Why one file did not arrive, and whether the run can go on without it.
@@ -1878,10 +1885,16 @@ pub async fn copy(afc: &mut AfcClient, file: &Media, job: &Job) -> Result<Copied
     // folders know their files by key.)
     let named_before = destination.join(render(layout, name, here(file.mtime).naive_local()));
 
-    if holds(afc, &target, file, job).await?
-        || (named_before != target && holds(afc, &named_before, file, job).await?)
-    {
-        return Ok(Copied::Already);
+    for held in [&target, &named_before] {
+        if let Some(sha256) = holds(afc, held, file, job).await? {
+            return Ok(Copied::Already(Proof {
+                path: keeper::relative(destination, held).unwrap_or_default(),
+                sha256,
+            }));
+        }
+        if named_before == target {
+            break;
+        }
     }
 
     // The disk has refused a file this large already: FAT32 stops at 4 GB.
@@ -2058,13 +2071,19 @@ pub async fn landed_whole(file: &Path, sha256: &str) -> Result<(), Failed> {
 
 /// Whether this file on disk is that one from the phone: the same bytes. An
 /// edit can keep its time and size while its bytes change, so only a file
-/// that `may_hold` it is read, and what is read counts as streamed.
-async fn holds(afc: &mut AfcClient, path: &Path, file: &Media, job: &Job) -> Result<bool, Failed> {
+/// that `may_hold` it is read, and what is read counts as streamed. Answers
+/// the checksum of what the phone sent.
+async fn holds(
+    afc: &mut AfcClient,
+    path: &Path,
+    file: &Media,
+    job: &Job,
+) -> Result<Option<String>, Failed> {
     if !may_hold(path, file) {
-        return Ok(false);
+        return Ok(None);
     }
     let Ok(mut local) = tokio::fs::File::open(path).await else {
-        return Ok(false);
+        return Ok(None);
     };
     let mut remote = within(
         "cannot open the file on the iPhone",
@@ -2076,6 +2095,7 @@ async fn holds(afc: &mut AfcClient, path: &Path, file: &Media, job: &Job) -> Res
     let same = async {
         let mut remaining = file.size;
         let mut buffer = vec![0; CHUNK];
+        let mut hasher = Sha256::new();
         loop {
             if job.stopped() {
                 return Err(Failed::Stopped);
@@ -2086,14 +2106,16 @@ async fn holds(afc: &mut AfcClient, path: &Path, file: &Media, job: &Job) -> Res
             job.streamed
                 .fetch_add(bytes.len() as u64, Ordering::Relaxed);
             if bytes.is_empty() {
-                return Ok(remaining == 0 && next_is(&mut local, &mut buffer, &bytes).await);
+                let same = remaining == 0 && next_is(&mut local, &mut buffer, &bytes).await;
+                return Ok(same.then(|| keeper::hex(hasher.finalize())));
             }
             let Some(left) = remaining.checked_sub(bytes.len() as u64) else {
-                return Ok(false);
+                return Ok(None);
             };
             if !next_is(&mut local, &mut buffer, &bytes).await {
-                return Ok(false);
+                return Ok(None);
             }
+            hasher.update(&bytes);
             remaining = left;
         }
     }
@@ -2737,7 +2759,7 @@ mod tests {
         assert!(!worth_again(&Err(Failed::Folder("read-only".into()))));
         assert!(!worth_again(&Err(Failed::Full)));
         assert!(!worth_again(&Ok(Copied::Fetched(Proof::default()))));
-        assert!(!worth_again(&Ok(Copied::Already)));
+        assert!(!worth_again(&Ok(Copied::Already(Proof::default()))));
     }
 
     #[test]
@@ -3654,7 +3676,7 @@ mod tests {
             &Job::new("", &dir, layout, Vec::new(), Arc::default()),
         )
         .await;
-        assert!(matches!(again, Ok(Copied::Already)));
+        assert!(matches!(&again, Ok(Copied::Already(proof)) if proof.sha256.len() == 64));
 
         // A folder 0.1.0 filled: the file under the name and date of when it
         // was written on the phone. Its own bytes, because only the same
@@ -3672,7 +3694,10 @@ mod tests {
         )
         .await;
         eprintln!("0.1.0 named it {}", before.display());
-        assert!(matches!(filled, Ok(Copied::Already)), "{filled:?}");
+        assert!(
+            matches!(&filled, Ok(Copied::Already(proof)) if proof.sha256.len() == 64),
+            "{filled:?}"
+        );
         assert!(!target.exists());
 
         // An edited photo: its render comes beside it, named as Apple names
@@ -3821,7 +3846,12 @@ mod tests {
         );
         assert_eq!(tally.progress(0, None).done, 1);
 
-        assert!(!tally.land(&files[2], Ok(Copied::Already), false, record));
+        assert!(!tally.land(
+            &files[2],
+            Ok(Copied::Already(Proof::default())),
+            false,
+            record
+        ));
         assert!(!tally.land(&files[3], Err(Failed::Full), false, record));
         assert!(tally.full);
         assert!(!tally.land(
@@ -3963,7 +3993,9 @@ mod tests {
 
         let refused = run("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ae");
         assert!(matches!(refused, Err(Failed::File(_))));
-        assert!(worth_again(&refused.map(|()| Copied::Already)));
+        assert!(worth_again(
+            &refused.map(|()| Copied::Already(Proof::default()))
+        ));
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -321,7 +321,10 @@ describe("the report's title, badge and words", () => {
         )
         assert.equal(shown.title, "Not enough space")
         assert.equal(shown.badge, "full")
-        assert.match(shown.detail, /^Free up 4(\.0)? GB to import\.$/)
+        assert.match(
+            shown.detail,
+            /^Your folder’s drive needs 4(\.0)? GB more to import\.$/,
+        )
     })
 
     test("a full disk after some: what fits is in, the rest needs room", () => {
@@ -336,7 +339,7 @@ describe("the report's title, badge and words", () => {
         assert.equal(shown.badge, "full")
         assert.match(
             shown.detail,
-            /Free up 4(\.0)?\u00A0GB to import the rest\.$/,
+            /Your folder’s drive needs 4(\.0)?\u00A0GB more to import the rest\.$/,
         )
     })
 
@@ -1016,7 +1019,7 @@ test("a short disk with Photos unread says both, and offers Check again", () => 
     )
     assert.ok(shown.screen === "ready" && shown.warning)
     assert.equal(shown.warning.tone, "space")
-    assert.match(shown.warning.text, /Free up .* dates may be off/)
+    assert.match(shown.warning.text, /drive needs .* dates may be off/)
     assert.equal(shown.warning.again, true)
 })
 

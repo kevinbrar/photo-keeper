@@ -4,6 +4,9 @@
 /src-tauri/               @kevinbrar
 /src/lib/library.ts       @kevinbrar
 /src/lib/library.test.ts  @kevinbrar
+/src/lib/verdict.test.ts  @kevinbrar
+/src/lib/verdict.more.test.ts  @kevinbrar
+/src/lib/words.test.ts    @kevinbrar
 /.github/                 @kevinbrar
 /lefthook.yml             @kevinbrar
 /AGENTS.md                @kevinbrar

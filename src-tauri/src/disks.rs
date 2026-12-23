@@ -22,7 +22,10 @@ pub fn same_drive(a: &Path, b: &Path) -> Option<bool> {
     }
 
     #[cfg(target_os = "linux")]
-    return linux::one_drive(Path::new("/"), &a, &b);
+    return match linux::one_drive(Path::new("/"), &a, &b) {
+        Some(false) if !(linux::reached(&a) && linux::reached(&b)) => None,
+        answer => answer,
+    };
 
     #[cfg(not(target_os = "linux"))]
     None
@@ -64,28 +67,39 @@ mod linux {
         if !ours.names.is_disjoint(&theirs.names) {
             return Some(true);
         }
-        match (ours.known(), theirs.known()) {
-            (true, true) => Some(false),
-            // A server's disk is not one in this computer.
-            (false, true) if a.network() => Some(false),
-            (true, false) if b.network() => Some(false),
-            _ => None,
+        // Two disks of one box may be one drive cut in two, or two drives.
+        if !ours.boxes.is_disjoint(&theirs.boxes) {
+            return None;
         }
+        // A network share is not known either: this computer may be the
+        // server, or a virtual machine on it.
+        (ours.known() && theirs.known()).then_some(false)
+    }
+
+    /// Whether the mount found for a path is the one the kernel uses for it. A
+    /// later mount above can hide it.
+    pub fn reached(path: &Path) -> bool {
+        use std::os::fd::AsRawFd;
+        let mounts = mounts(Path::new("/"));
+        let used = fs::File::open(path).ok().and_then(|file| {
+            let about = format!("/proc/self/fdinfo/{}", file.as_raw_fd());
+            let about = fs::read_to_string(about).ok()?;
+            let id = about
+                .lines()
+                .find_map(|line| line.strip_prefix("mnt_id:"))?;
+            Some(id.trim().to_string())
+        });
+        used.is_some() && holding(&mounts, path).map(|mount| &mount.id) == used.as_ref()
     }
 
     /// One line of /proc/self/mountinfo.
     struct Mount {
+        id: String,
         /// major:minor. btrfs gives a made-up one.
         number: String,
         point: PathBuf,
         kind: String,
         source: PathBuf,
-    }
-
-    impl Mount {
-        fn network(&self) -> bool {
-            ["nfs", "nfs4", "cifs", "smb3", "smbfs"].contains(&self.kind.as_str())
-        }
     }
 
     fn mounts(root: &Path) -> Vec<Mount> {
@@ -97,13 +111,15 @@ mod linux {
             .split(|byte| *byte == b'\n')
             .filter_map(|line| {
                 let mut words = line.split(|byte| *byte == b' ');
-                let number = String::from_utf8_lossy(words.nth(2)?).into_owned();
+                let id = String::from_utf8_lossy(words.next()?).into_owned();
+                let number = String::from_utf8_lossy(words.nth(1)?).into_owned();
                 let point = unescaped(words.nth(1)?);
                 // The options, then any number of optional fields up to "-".
                 words.find(|word| *word == b"-")?;
                 let kind = String::from_utf8_lossy(words.next()?).into_owned();
                 let source = unescaped(words.next()?);
                 Some(Mount {
+                    id,
                     number,
                     point,
                     kind,
@@ -150,6 +166,8 @@ mod linux {
     #[derive(Default)]
     struct Drives {
         names: BTreeSet<String>,
+        /// The SCSI or USB box each is in, where there is one.
+        boxes: BTreeSet<PathBuf>,
         /// A part of it led to no drive, so there may be one not named.
         lost: bool,
     }
@@ -213,6 +231,7 @@ mod linux {
                     Some(mount) => {
                         let under = drives(root, mounts, mount, depth + 1);
                         found.names.extend(under.names);
+                        found.boxes.extend(under.boxes);
                         found.lost |= under.lost;
                     }
                     None => found.lost = true,
@@ -220,6 +239,26 @@ mod linux {
                 continue;
             }
 
+            // Made by software (a network disk, a ZFS volume, memory) and
+            // silent about what is under it. Only NVMe drives with several
+            // paths are real ones there.
+            let virtual_ones = root.join("sys/devices/virtual");
+            let real = virtual_ones.join("nvme-subsystem");
+            if [&virtual_ones, &real]
+                .map(|at| at.canonicalize().is_ok_and(|at| device.starts_with(at)))
+                == [true, false]
+            {
+                found.lost = true;
+                continue;
+            }
+
+            let target = |at: &&Path| {
+                at.file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with("target"))
+            };
+            found
+                .boxes
+                .extend(device.ancestors().find(target).map(Path::to_path_buf));
             found.names.extend(
                 device
                     .file_name()
@@ -263,6 +302,14 @@ mod linux {
             Some(at) => &name[..4 + at],
             None => name,
         }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn a_path_is_on_the_mount_the_kernel_says() {
+        assert!(reached(Path::new("/proc")));
+        assert!(reached(&std::env::temp_dir().canonicalize().unwrap()));
+        assert!(!reached(Path::new("/no-such-folder")));
     }
 
     // Written from a description of what one_drive must do, not from the code.

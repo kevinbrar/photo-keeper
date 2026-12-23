@@ -589,13 +589,13 @@ struct Videos {
 /// Set once the library window's page has died: a video is what kills one, so
 /// none is shown again until the app is opened anew.
 #[cfg(target_os = "linux")]
-static PAGE_DIED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static PAGE_DIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(target_os = "linux")]
 fn videos(app: &AppHandle) -> Videos {
     static BASE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
 
-    let play = PAGE_DIED.load(std::sync::atomic::Ordering::SeqCst) == 0 && video::plays();
+    let play = !PAGE_DIED.load(std::sync::atomic::Ordering::SeqCst) && video::plays();
     let base = play
         .then(|| {
             BASE.get_or_init(|| {
@@ -633,12 +633,15 @@ fn revive(window: &WebviewWindow) {
 
     let app = window.app_handle().clone();
     let _ = window.with_webview(move |webview| {
+        // Of this window: closed and opened, it starts again.
+        let deaths = std::cell::Cell::new(0);
         webview
             .inner()
             .connect_web_process_terminated(move |page, why| {
-                let before = PAGE_DIED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                PAGE_DIED.store(true, std::sync::atomic::Ordering::SeqCst);
+                deaths.set(deaths.get() + 1);
                 note(&app, &format!("the library page died: {why:?}"));
-                if before < 3 {
+                if deaths.get() <= 3 {
                     page.reload();
                 }
             });

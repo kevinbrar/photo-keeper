@@ -123,19 +123,20 @@ function frame(
 
 /// Wait until the picture can be drawn. WebKitGTK says it has one a moment
 /// before a canvas gets anything but black. A video that does begin black
-/// is taken as it is after three seconds.
-async function drawn(video: HTMLVideoElement) {
+/// is taken as it is after three seconds, and not kept.
+async function drawn(video: HTMLVideoElement): Promise<boolean> {
     const canvas = document.createElement("canvas")
     canvas.width = canvas.height = 16
     const small = canvas.getContext("2d", { willReadFrequently: true })
-    if (!small) return
+    if (!small) return false
 
     for (let tries = 0; tries < 60; tries++) {
         small.drawImage(video, 0, 0, 16, 16)
         const { data } = small.getImageData(0, 0, 16, 16)
-        if (data.some((value, at) => at % 4 !== 3 && value > 8)) return
+        if (data.some((value, at) => at % 4 !== 3 && value > 8)) return true
         await new Promise((go) => setTimeout(go, 50))
     }
+    return false
 }
 
 /// A HEIC as a JPEG the webview can draw. Safari on a Mac draws HEIC itself;
@@ -147,7 +148,15 @@ export async function heic(url: string): Promise<Blob> {
     return heicTo({ blob, type: "image/jpeg", quality: 0.9 })
 }
 
-async function make(item: Item): Promise<Blob | null> {
+/// `sure` is false for a picture that may be better another time.
+type Made = { blob: Blob; sure: boolean }
+
+async function still(image: HTMLImageElement): Promise<Made | null> {
+    const blob = await shrink(image, image.naturalWidth, image.naturalHeight)
+    return blob && { blob, sure: true }
+}
+
+async function make(item: Item): Promise<Made | null> {
     const url = address(item)
 
     if (item.video) {
@@ -159,8 +168,13 @@ async function make(item: Item): Promise<Blob | null> {
         document.body.append(video)
         try {
             await frame(video, url)
-            await drawn(video)
-            return await shrink(video, video.videoWidth, video.videoHeight)
+            const sure = await drawn(video)
+            const blob = await shrink(
+                video,
+                video.videoWidth,
+                video.videoHeight,
+            )
+            return blob && { blob, sure }
         } finally {
             video.removeAttribute("src")
             video.load()
@@ -170,7 +184,7 @@ async function make(item: Item): Promise<Blob | null> {
 
     try {
         const image = await picture(url)
-        return await shrink(image, image.naturalWidth, image.naturalHeight)
+        return await still(image)
     } catch (e) {
         if (!isHeic(item.path)) throw e
     }
@@ -178,7 +192,7 @@ async function make(item: Item): Promise<Blob | null> {
     const local = URL.createObjectURL(await heic(url))
     try {
         const image = await picture(local)
-        return await shrink(image, image.naturalWidth, image.naturalHeight)
+        return await still(image)
     } finally {
         URL.revokeObjectURL(local)
     }
@@ -214,7 +228,7 @@ export async function thumb(item: Item): Promise<string | null> {
 
         const made = await make(item)
         if (!made) return null
-        void keep(key, made)
-        return URL.createObjectURL(made)
+        if (made.sure) void keep(key, made.blob)
+        return URL.createObjectURL(made.blob)
     }).catch(() => null)
 }

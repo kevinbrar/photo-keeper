@@ -81,11 +81,17 @@ jobs:
       - run: cargo test
         working-directory: src-tauri
 
-  # The app is meant for a Mac, and only this job builds it on one. No bundle
-  # and no signing: that is release.yml's.
-  mac:
-    name: macOS
-    runs-on: macos-latest
+  # The app is meant for a Mac and a Windows PC, and only this job builds it on
+  # them. No bundle and no signing: that is release.yml's.
+  others:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS, os: macos-latest }
+          - { name: Windows, os: windows-latest }
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -120,7 +126,7 @@ jobs:
 
   release:
     name: Release
-    needs: [web, rust, mac]
+    needs: [web, rust, others]
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write

@@ -8,6 +8,9 @@ and only then deletes them from the phone herself. Afterwards she can browse
 them by month in a window she likes the look of, and ask her AI assistant to
 change that look.
 
+That is the goal, not where the app is: it cannot see what is only in iCloud
+yet, so for now nothing leaves the iPhone because of it (DECISIONS.md, 18).
+
 ## What it must always do
 
 1. Never lose or alter a photo: nothing in the app deletes, moves or

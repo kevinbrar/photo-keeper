@@ -198,7 +198,7 @@ fn nvme_namespaces_are_one_drive_but_controllers_are_not() {
 }
 
 #[test]
-fn network_share_is_not_a_local_drive() {
+fn a_network_share_may_be_this_computer_itself() {
     for (fstype, source) in [
         ("nfs", "nas:/vol"),
         ("nfs4", "nas:/vol"),
@@ -208,7 +208,7 @@ fn network_share_is_not_a_local_drive() {
     ] {
         let mut f = base();
         f.mount("/mnt/nas", fstype, source);
-        assert_eq!(f.ask("/home/u", "/mnt/nas/p"), Some(false), "{fstype}");
+        assert_eq!(f.ask("/home/u", "/mnt/nas/p"), None, "{fstype}");
     }
 }
 

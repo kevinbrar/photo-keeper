@@ -6,12 +6,13 @@ import { globSync, readFileSync } from "node:fs"
 import { describe, test } from "node:test"
 
 const INVITES =
-    /safe to delete|safe in two places|(can|may) (now |then |safely )?(be deleted|delete)|(before|then) (you )?delet|free (up )?space on the iphone|empty recently deleted|tap the bin/i
+    /safe to delete|safe in two places|(can|may) (now |then |safely )?(be deleted|delete)|(before|then) (you )?delet|free up|from the iphone yet|empty recently deleted|tap the bin/i
 
 describe("no words invite anyone to delete from the iPhone", () => {
     const files = [
         ...globSync("src/**/*.{svelte,ts}"),
         "README.md",
+        "STATUS.md",
         ".github/workflows/release.yml",
     ].filter((file) => !file.endsWith(".test.ts"))
 

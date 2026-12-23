@@ -99,7 +99,8 @@ guess later. Add to it; do not rewrite history.
 19. **"Another drive" means another physical drive** (replaces 14's test).
     On Linux the kernel is asked what each folder's mount is made of, through
     encryption, LVM, RAID, btrfs and loop files, down to the drive
-    (`src-tauri/src/disks.rs`). Where that is not built yet (macOS, Windows) or
+    (`src-tauri/src/disks.rs`). A network share, two disks in one box and a disk
+    made by software count as "cannot tell". Where that is not built yet (macOS, Windows) or
     cannot be told, the app says so instead of saying "two drives".
 
 20. **Rollport 0.5.0 underneath, and its self-update off.** Upstream is merged,

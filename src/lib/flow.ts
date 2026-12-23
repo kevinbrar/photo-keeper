@@ -461,7 +461,7 @@ export const SCAN: Record<Phase, string> = {
 
 /// A scan can only see originals available on the phone.
 export const ICLOUD =
-    "Originals only in iCloud are not included, so do not delete from the iPhone yet."
+    "Originals only in iCloud are not included, so do not delete anything from the iPhone."
 
 /// Up to date compares the selection with the folder's history. A file
 /// stays in that history even after someone moves or deletes it.
@@ -949,8 +949,8 @@ export function screen(flow: Flow): Screen {
                     // Photos unread is said too: it changes what comes along. One
                     // line shorter then, to leave room for Check again.
                     text: roll.undated
-                        ? `Free up ${size(roll.new.bytes - folder.free)}. Rollport could not read Photos, so dates may be off.`
-                        : `Free up ${size(roll.new.bytes - folder.free)}, or choose fewer dates or media types in Options.`,
+                        ? `Your folder’s drive needs ${size(roll.new.bytes - folder.free)} more. Rollport could not read Photos, so dates may be off.`
+                        : `Your folder’s drive needs ${size(roll.new.bytes - folder.free)} more, or choose fewer dates or media types in Options.`,
                     ...(roll.undated && { again: true as const }),
                 }
               : roll.undated
@@ -1116,7 +1116,7 @@ function report(
                 imported > 0
                     ? `Imported ${count(imported)}`
                     : "Not enough space",
-            detail: `${cost}Free up ${short > 0 ? size(short) : "space"} to import${imported > 0 ? " the rest" : ""}.`,
+            detail: `${cost}Your folder’s drive needs ${short > 0 ? size(short) : "space"}${short > 0 ? " more" : ""} to import${imported > 0 ? " the rest" : ""}.`,
             reason: "",
             badge: "full",
             links: troubleshooting("not-enough-space"),

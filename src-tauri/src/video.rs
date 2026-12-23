@@ -13,7 +13,7 @@ use std::{
     net::{Ipv4Addr, TcpListener, TcpStream},
     path::PathBuf,
     sync::{Arc, OnceLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use crate::keeper;
@@ -133,6 +133,7 @@ pub fn serve_from(
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let base = format!("http://{}/{secret}/", listener.local_addr()?);
     let folder = Arc::new(folder);
+    let clients = Arc::new(());
 
     std::thread::Builder::new()
         .name("videos".into())
@@ -143,15 +144,39 @@ pub fn serve_from(
                     std::thread::sleep(Duration::from_millis(50));
                     continue;
                 };
-                let (folder, secret) = (folder.clone(), secret.clone());
+                // Any program here can knock. It may not use up the file
+                // handles an import needs.
+                if Arc::strong_count(&clients) > MOST {
+                    continue;
+                }
+                let (folder, secret, client_here) =
+                    (folder.clone(), secret.clone(), clients.clone());
                 // One that cannot be answered is dropped; the page asks again.
                 let _ = std::thread::Builder::new().spawn(move || {
                     let _ = answer(client, &secret, &*folder);
+                    drop(client_here);
                 });
             }
         })?;
 
     Ok(base)
+}
+
+/// At once. The window asks for a handful.
+const MOST: usize = 64;
+
+/// A connection that is read until a moment, however slowly it sends.
+struct Until(TcpStream, Instant);
+
+impl Read for Until {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let left = self.1.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.0.set_read_timeout(Some(left))?;
+        self.0.read(buffer)
+    }
 }
 
 /// Longer than any request of WebKitGTK's.
@@ -160,8 +185,11 @@ const LONGEST: u64 = 16 * 1024;
 fn answer(client: TcpStream, secret: &str, folder: &dyn Fn() -> Option<PathBuf>) -> io::Result<()> {
     // For the request only. A paused video stops reading for as long as it
     // is paused.
-    client.set_read_timeout(Some(Duration::from_secs(10)))?;
-    let mut lines = BufReader::new(client.try_clone()?.take(LONGEST));
+    let asking = Until(
+        client.try_clone()?,
+        Instant::now() + Duration::from_secs(10),
+    );
+    let mut lines = BufReader::new(asking.take(LONGEST));
     let mut first = String::new();
     lines.read_line(&mut first)?;
 
@@ -262,6 +290,53 @@ mod missing {
     #[test]
     fn a_part_that_is_not_there_is_noticed() {
         assert!(!has(&[c"photo-keeper-has-no-such-element"]));
+    }
+
+    #[test]
+    fn a_client_that_dribbles_is_cut_off() {
+        use super::Until;
+        use std::{io::Read, io::Write, net::*, time::*};
+        let door = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut slow = TcpStream::connect(door.local_addr().unwrap()).unwrap();
+        let (client, _) = door.accept().unwrap();
+        let sender = std::thread::spawn(move || {
+            while slow.write_all(b"a").is_ok() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let start = Instant::now();
+        let mut all = Vec::new();
+        assert!(
+            Until(client, start + Duration::from_millis(200))
+                .read_to_end(&mut all)
+                .is_err()
+        );
+        assert!(start.elapsed() < Duration::from_secs(5));
+        sender.join().unwrap();
+    }
+
+    #[test]
+    fn too_many_at_once_are_turned_away_and_room_comes_back() {
+        use std::{io::Read, io::Write, net::*, time::*};
+        let base = super::serve_from(|| None).unwrap();
+        let at = base.split('/').nth(2).unwrap().to_string();
+        let idle: Vec<_> = (0..super::MOST)
+            .map(|_| TcpStream::connect(&at).unwrap())
+            .collect();
+        let answered = || {
+            let mut client = TcpStream::connect(&at).unwrap();
+            let _ = client.write_all(b"GET / HTTP/1.1\r\n\r\n");
+            let mut got = Vec::new();
+            let _ = client.read_to_end(&mut got);
+            !got.is_empty()
+        };
+        assert!(!answered());
+        drop(idle);
+        let start = Instant::now();
+        while !answered() {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     // identity is in GStreamer itself, which WebKitGTK cannot be without.

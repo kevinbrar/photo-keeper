@@ -12,7 +12,7 @@ Rollport's history is in this repository, so its updates are merged.
 | --- | --- |
 | Checksums, the second copy, the check | `src-tauri/src/keeper.rs` |
 | Whether two folders are on one physical drive | `src-tauri/src/disks.rs` |
-| Videos on Linux | `src-tauri/src/video.rs` |
+| Videos on Linux | `src-tauri/src/video.rs`, `src-tauri/tauri.linux.conf.json` |
 | The library window | `library.html`, `src/library.main.ts`, `src/Library.svelte`, `src/theme.css` |
 | Its parts | `src/lib/library.ts`, `src/lib/thumbs.ts`, `Safe.svelte` and `Tile.svelte` in `src/lib/components/` |
 | Project rules | `AGENTS.md`, `MISSION.md`, `DECISIONS.md`, `STATUS.md`, `.github/CODEOWNERS` |
@@ -31,7 +31,9 @@ Expect a conflict here, and keep both sides' intent.
 | `src/lib/components/Footer.svelte` | "Photos & copies" button; no update switch |
 | `src/lib/flow.ts`, `flow.test.ts` | The words about deleting from the iPhone and about iCloud; `open_library`; `Question` comes from `src/lib/help.ts` |
 | `vite.config.ts` | Two pages, and "Rollport" becomes "Photo Keeper" as the window is built, so the sentences themselves stay upstream's |
-| `package.json`, `Cargo.toml`, `.github/` | Name, version, `heic-to`, `webkit2gtk`; no website, no signing; a macOS job in CI |
+| `package.json`, `Cargo.toml`, `.github/` | Name, version, `heic-to`, `webkit2gtk`; no website, no signing; macOS and Windows jobs in CI |
+| `index.html`, `tsconfig.json`, `prettier.config.ts`, `pnpm-workspace.yaml`, `lefthook.yml`, `.gitignore` | Name, second page, no website |
+| `src-tauri/capabilities/default.json` | The library window |
 | `README.md`, `SECURITY.md` | Ours entirely |
 
 ## Left out

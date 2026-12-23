@@ -34,6 +34,17 @@
   leave the iPhone.
 - A library of 100–200 GB: speed of the check and of scrolling.
 
+## Known gaps
+
+- Closing the library window during a check, or its page dying, loses the
+  progress and the Stop button; the check runs on. Press Check now again once
+  it has ended.
+- An import and a check started in the same instant can overlap. The check may
+  then name a file as missing that has just arrived; it cannot call a wrong
+  file right.
+- The test that an import's checksum is written for a file already on the disk
+  needs a real iPhone (`cargo test -- --ignored`).
+
 ## First run with the real iPhone
 
 1. Format the external drive exFAT. Install the app on the Mac.
@@ -81,19 +92,19 @@ cargo mutants -f src/keeper.rs
 cargo mutants -f src/phone.rs -F landed_whole
 ```
 
-Last run: 113 breaks of the checksum, check, second-copy and read-back code,
-104 caught, 3 would not compile, 6 not caught. Of `verdict()`, 17 hand-made
-breaks (each way of wrongly saying "safe"), 17 caught.
+Last run: 120 breaks of `keeper.rs`, 112 caught, 3 would not compile, 5 not
+caught. Of `verdict()`, 25 hand-made breaks, 24 caught; the other one changes
+nothing. `disks.rs` and `video.rs`: what is not caught is the Windows-only
+half, the wiring of `plays()` and `same_drive()` (checked in the running app),
+and exact limits.
 
-The 6 not caught, and why:
+The 5 of `keeper.rs`, and why:
 
 - The disk-full test in the second copy (2): nothing fills a disk in a test.
 - A second copy stopped in the middle of one file being reported as a failed
   file instead of "stopped" (1). Stopping between files is tested.
 - The byte count shown while one file is half read (2): corrected when the
   file ends, so only the progress bar would be off for a moment.
-- Same-disk detection on Windows (1): that code is not built on Linux. Check
-  it by hand on the PC.
 
 The first run caught 73 of 104. The 28 misses were closed with real tests:
 progress counts, a stopped check, an unreadable file, a second copy whose

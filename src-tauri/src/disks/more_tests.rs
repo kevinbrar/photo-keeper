@@ -310,3 +310,36 @@ fn an_image_said_to_be_on_itself_ends() {
     f.mount("/mnt/loop", "ext4", "/dev/loop0");
     assert_eq!(f.ask("/mnt/loop", "/"), None);
 }
+
+// These were found by a review: each was called two drives.
+
+#[test]
+fn a_device_made_by_software_is_never_called_a_drive() {
+    for name in ["nbd0", "zd0", "zram0"] {
+        let mut f = base();
+        f.device(&format!("virtual/block/{name}"));
+        f.mount("/mnt/v", "ext4", &format!("/dev/{name}"));
+        assert_eq!(f.ask("/mnt/v", "/"), None, "{name}");
+    }
+}
+
+#[test]
+fn nvme_with_several_paths_is_a_drive() {
+    let mut f = base();
+    f.device("virtual/nvme-subsystem/nvme-subsys7/nvme7n1");
+    f.mount("/mnt/n", "ext4", "/dev/nvme7n1");
+    assert_eq!(f.ask("/mnt/n", "/"), Some(false));
+}
+
+#[test]
+fn two_disks_of_one_box_cannot_be_told_apart() {
+    let mut f = base();
+    f.device("usb/host8/target8:0:0/8:0:0:0/block/sdx");
+    f.device("usb/host8/target8:0:0/8:0:0:1/block/sdy");
+    f.device("usb/host9/target9:0:0/9:0:0:0/block/sdz");
+    for name in ["sdx", "sdy", "sdz"] {
+        f.mount(&format!("/mnt/{name}"), "exfat", &format!("/dev/{name}"));
+    }
+    assert_eq!(f.ask("/mnt/sdx", "/mnt/sdy"), None);
+    assert_eq!(f.ask("/mnt/sdx", "/mnt/sdz"), Some(false));
+}
