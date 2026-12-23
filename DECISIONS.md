@@ -16,12 +16,17 @@ guess later. Add to it; do not rewrite history.
    gone. Deleting is done by her, in the Photos app.
 
 4. **Every imported file is hashed twice.** SHA-256 of the bytes as the iPhone
-   sends them, then SHA-256 of the file read back from the disk before it gets
-   its name. A mismatch fails that file and it is tried again. The hash is kept
+   sends them, then SHA-256 of the file read back before it gets its name. A mismatch fails that file and it is tried again. The hash is kept
    in `photo-keeper-checksums.db` in the library folder, marked `phone`.
-   Limit: the read-back right after writing can be served from the computer's
-   memory rather than the disk. The Safety check, run later, reads from the
-   disk itself; that is why it exists as a separate step.
+   On Linux both this read-back and "Check now" have the computer drop its
+   memory of the file first, so the bytes come from the drive; a test counts
+   them. On macOS the same is asked for but nobody has measured it, and on
+   Windows it is not, so there an answer can come from memory, also from
+   "Check now" soon after an import. The app says "read back from the drives"
+   only on Linux, and elsewhere says to unplug the drive first.
+   A file gets its name only when it is whole, synced and checked, in one step
+   that refuses a taken name (`src-tauri/src/land.rs`). An empty file without
+   a checksum is a problem to report, never a photo.
 
 5. **A checksum is never replaced by the file it describes.** A file found
    with no checksum is given one marked `disk` (the app says it cannot vouch
@@ -87,3 +92,34 @@ guess later. Add to it; do not rewrite history.
     byte on each update would make it as slow as the check. Rows are added,
     never changed or removed, so decision 8 holds for both databases. The
     safety verdict does not depend on this record.
+
+18. **The app never says photos can be deleted from the iPhone** (replaces the
+    last step of 7). It did, once both copies matched and the import said "Up
+    to date". Both can be true while originals are only in iCloud, where the
+    app cannot see them; and with iCloud Photos on, deleting on the iPhone
+    deletes from iCloud too. The check now says what it compared, and `KEEP`
+    in `src/lib/library.ts` stands beside every result. This stays until there
+    is a real check of what is only in iCloud.
+
+19. **"Another drive" means another physical drive** (replaces 14's test).
+    On Linux the kernel is asked what each folder's mount is made of, through
+    encryption, LVM, RAID, btrfs and loop files, down to the drive
+    (`src-tauri/src/disks.rs`). A network share, two disks in one box and a disk
+    made by software count as "cannot tell". Where that is not built yet (macOS, Windows) or
+    cannot be told, the app says so instead of saying "two drives".
+
+20. **Rollport 0.5.0 underneath, and its self-update off.** Upstream is merged,
+    not copied, so `git merge upstream/main` keeps working. Its update check
+    would have replaced this app with Rollport.
+    [docs/ours-vs-upstream.md](docs/ours-vs-upstream.md) lists what is ours.
+
+21. **Videos on Linux come from a small server in the app.** WebKitGTK cannot
+    play Tauri's own addresses. The server listens on this computer only, on a
+    random port behind a random secret, and gives out only photos and videos of
+    the library folder. No video is put on the page if GStreamer lacks a part
+    WebKitGTK ends the page over, and a page that dies anyway is opened again
+    without videos. macOS and Windows are not affected.
+    With an NVIDIA card, two things are set before the window opens: frames go
+    through memory (`WEBKIT_GST_DISABLE_GL_SINK`), because the driver crashed
+    the page, and gst-libav decodes before NVIDIA's decoder, which stopped at
+    the first frame of HEVC. Both can be overruled from outside.

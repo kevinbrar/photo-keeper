@@ -1,7 +1,7 @@
 <script lang="ts">
     import Film from "@lucide/svelte/icons/film"
-    import { nameOf, type Item } from "$lib/library"
-    import { thumb } from "$lib/thumbs"
+    import { nameOf, type Item } from "../library"
+    import { thumb } from "../thumbs"
 
     // One photo or video in the grid. Its small picture is made only once it
     // scrolls near the window.
@@ -48,9 +48,12 @@
         />
     {:else if tried}
         <span
-            class="grid size-full place-items-center p-2 text-center text-xs break-all text-muted"
+            class="flex size-full flex-col items-center justify-center gap-1 p-2 text-center text-xs text-muted"
         >
-            {nameOf(item.path)}
+            <span class="line-clamp-3 break-all text-ink">
+                {nameOf(item.path)}
+            </span>
+            Cannot preview
         </span>
     {/if}
     {#if item.video}

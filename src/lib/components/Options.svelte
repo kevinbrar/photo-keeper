@@ -1,39 +1,62 @@
 <script lang="ts">
     import { tick } from "svelte"
-    import { invoke } from "@tauri-apps/api/core"
+    import Check from "@lucide/svelte/icons/check"
     import ChevronDown from "@lucide/svelte/icons/chevron-down"
+    import EyeOff from "@lucide/svelte/icons/eye-off"
     import Lock from "@lucide/svelte/icons/lock"
-    import Menu from "$lib/components/Menu.svelte"
+    import Menu from "./Menu.svelte"
+    import { ICONS } from "../icons"
     import {
+        EVERYTHING,
+        KINDS,
         LAYOUTS,
-        PRESETS,
-        TAKES,
+        count,
+        ask,
+        capital,
         keyOf,
+        named,
         tell,
         when,
+        type Flow,
         type Folder,
         type Range,
-        type Takes,
-    } from "$lib/flow"
+        type Roll,
+    } from "../flow"
 
-    // What the popover under Options holds: which dates this run takes, and
-    // the two answers the folder keeps in its rollport-library.db — what it takes in and
-    // what it names files. Three rows, each a menu, but the file names once
-    // files here carry them; every choice applies as it is made.
+    // The date range belongs to the run and Only favorites to the session.
+    // The folder keeps media types and file names in its rollport-library.db.
     let {
         folder,
         range,
+        favoritesOnly,
+        presets,
+        roll,
     }: {
         folder: Extract<Folder, { folder: "known" }>
         range: Range
+        favoritesOnly: boolean
+        presets: Flow["presets"]
+        /// The iPhone's camera roll once it is read: how many new files each
+        /// date range and each kind would bring.
+        roll: Extract<Roll, { roll: "done" }> | null
     } = $props()
 
     const onrange = (range: Range) => tell("set_range", { range })
+    // A previous scan may have let us choose Favorites. Always allow
+    // turning the filter off, even if the latest scan cannot read it.
+    const unavailable = $derived(
+        roll?.favoritesAvailable === false && !favoritesOnly,
+    )
+    const favoritesHint = $derived(
+        unavailable
+            ? "Unavailable on this scan"
+            : "This filter stays on across iPhones and folders until you turn it off or quit Rollport.",
+    )
 
     /// Rust answers a refused pattern with why, in words to show as they are.
     async function onlayout(layout: string) {
         try {
-            await invoke("set_layout", { layout })
+            await ask("set_layout", { layout })
         } catch (reason) {
             trouble = String(reason)
         }
@@ -41,7 +64,7 @@
 
     const id = $props.id()
 
-    const from = $derived(range.range === "between" ? range.from : daysAgo(7))
+    const from = $derived(range.range === "between" ? range.from : daysAgo(6))
     const to = $derived(range.range === "between" ? range.to : daysAgo(0))
 
     function pickDate(value: string) {
@@ -50,7 +73,7 @@
             return
         }
 
-        const preset = PRESETS.find((preset) => keyOf(preset.range) === value)
+        const preset = presets.find((preset) => keyOf(preset.range) === value)
 
         if (preset) onrange(preset.range)
     }
@@ -69,8 +92,12 @@
     /// A day this many days back, as the calendar here reads it. toISOString()
     /// is UTC, which east of Greenwich hands back yesterday all evening.
     function daysAgo(days: number) {
-        const day = new Date()
-        day.setDate(day.getDate() - days)
+        const now = new Date()
+        const day = new Date(
+            now.getFullYear(),
+            now.getMonth(),
+            now.getDate() - days,
+        )
 
         return [
             day.getFullYear(),
@@ -93,15 +120,18 @@
     /// Why the pattern in the field is not one this folder can keep, if it is
     /// not. Empty is the ordinary case.
     let trouble = $state("")
+    let takesTrouble = $state("")
+
+    /// The field holds a pattern not yet sent, so the folder's example is of
+    /// the one before it.
+    let editing = $state(false)
 
     /// The named layout the folder uses, if it is one of ours.
     const preset = $derived(
         LAYOUTS.find((option) => option.layout === folder.layout),
     )
 
-    const own = $derived(
-        asked || !LAYOUTS.some((option) => option.layout === folder.layout),
-    )
+    const own = $derived(asked || !preset)
 
     async function pickLayout(value: string) {
         trouble = ""
@@ -121,6 +151,7 @@
 
     function commit(next: string) {
         const pattern = next.trim()
+        editing = false
 
         // Nothing typed: the preset still in force is the answer.
         if (!pattern) {
@@ -139,25 +170,66 @@
     // is outside Tailwind's layers.
     const trigger = `${row} w-full text-left transition-colors -outline-offset-2! hover:bg-subtle focus-visible:bg-subtle data-[state=open]:bg-subtle`
 
-    const DATES = [
-        ...PRESETS.map((preset) => ({
+    // Each range with how many new photos and videos it would bring. Two
+    // dates of your own are only counted once they are the range.
+    const dates = $derived([
+        ...presets.map((preset) => ({
             value: keyOf(preset.range),
-            label: preset.label,
+            label: when(preset.range),
+            aside:
+                preset.items === null
+                    ? undefined
+                    : `${count(preset.items)} new`,
         })),
-        { value: "between", label: "Between two dates" },
-    ]
+        {
+            value: "between",
+            label: "Between two dates",
+            aside:
+                roll && range.range === "between"
+                    ? `${count(roll.new.items)} new`
+                    : undefined,
+        },
+    ])
 
-    // What a choice leaves in or out, where its name alone does not say.
-    const KIND_DETAILS: Partial<Record<Takes, string>> = {
-        everything: "Photos, videos and Live Photo videos",
-        noLiveVideos: "The short clip with each Live Photo is left out",
+    // Each kind is ticked on its own, with how many new files of it the
+    // iPhone holds. The last one ticked cannot be unticked: an import of
+    // nothing is not an answer, and Rust refuses it too. Below them, the
+    // Hidden album, which is photos and videos of any kind.
+    const kinds = $derived([
+        ...KINDS.map(({ kind, noun }) => ({
+            value: kind,
+            // A Live Photo's videos are part of it: ticked under it, and only
+            // while it is.
+            label: kind === "liveVideos" ? "With their videos" : capital(noun),
+            icon: ICONS[kind],
+            aside: roll ? `${count(roll.counts[kind])} new` : undefined,
+            indent: kind === "liveVideos",
+            disabled:
+                kind === "liveVideos" && !folder.takes.includes("livePhotos"),
+        })),
+        {
+            value: "hidden",
+            label: "Hidden album",
+            icon: EyeOff,
+            aside: roll ? `${count(roll.hidden)} new` : undefined,
+            indent: false,
+            disabled: false,
+        },
+    ])
+
+    // Rust refuses a list that takes nothing, and the menu shows its answer.
+    async function tickKinds(values: string[]) {
+        takesTrouble = ""
+        try {
+            await ask("set_takes", {
+                takes: [...EVERYTHING, "hidden" as const].filter((name) =>
+                    values.includes(name),
+                ),
+            })
+        } catch (reason) {
+            takesTrouble = String(reason)
+        }
     }
-
-    const KINDS = Object.entries(TAKES).map(([value, label]) => ({
-        value,
-        label,
-        detail: KIND_DETAILS[value as Takes],
-    }))
 
     const NAMES = [
         ...LAYOUTS.map((option) => ({
@@ -166,18 +238,16 @@
             detail: option.example,
             mono: true,
         })),
-        { value: OWN, label: "A pattern of your own", detail: ownDetail },
+        {
+            value: OWN,
+            label: "A pattern of your own",
+            detail: "You write it, such as {taken:%Y}/{name}",
+        },
     ]
 
     const input =
-        "h-7 min-w-0 cursor-text rounded-md border border-line bg-subtle px-2 select-text transition-colors hover:border-edge"
+        "h-7 min-w-0 cursor-text rounded-md border border-muted bg-subtle px-2 select-text transition-colors hover:border-ink"
 </script>
-
-{#snippet ownDetail()}
-    You write it, for example <span class="font-mono"
-        >{"{mtime:%Y}/{name}"}</span
-    >
-{/snippet}
 
 {#snippet answer(value: string, mono = false)}
     <span class="ml-auto flex min-w-0 items-center gap-2 font-medium">
@@ -186,18 +256,27 @@
     </span>
 {/snippet}
 
+<!-- Why a choice was not saved, under the row it belongs to. -->
+{#snippet refused(reason: string)}
+    <p class="px-4 pb-3 text-xs text-pretty text-tomato-11" role="alert">
+        {reason}
+    </p>
+{/snippet}
+
 <div class="divide-y divide-line">
     <!-- A row and the fields it opens are one group: no line between them. -->
     <div>
         <Menu
             value={keyOf(range)}
-            items={DATES}
+            items={dates}
             onchoose={pickDate}
-            label="Date taken, not saved with the folder"
-            title="Not saved with the folder. Back to Any date when Rollport is next opened."
+            label="Date taken"
+            title="Not saved with the folder. Rollport goes back to Any date the next time it opens."
             class={trigger}
         >
-            <span class="text-muted" aria-hidden="true">Date taken</span>
+            <span class="shrink-0 text-muted" aria-hidden="true">
+                Date taken
+            </span>
             <!-- "Between two dates" is how you ask for two dates; it is not what
                  the answer says once you have. -->
             {@render answer(when(range))}
@@ -227,44 +306,88 @@
         {/if}
     </div>
 
-    <Menu
-        value={folder.takes}
-        items={KINDS}
-        onchoose={(value) => tell("set_takes", { takes: value as Takes })}
-        label="Media types, saved with this folder"
-        title="Saved with this folder."
+    <div>
+        <Menu
+            ticked={folder.takes}
+            ontick={tickKinds}
+            items={kinds}
+            label="Media types"
+            title="Saved with this folder."
+            class={trigger}
+        >
+            <span class="shrink-0 text-muted" aria-hidden="true">
+                Media types
+            </span>
+            {@render answer(named(folder.takes))}
+        </Menu>
+        {#if takesTrouble}
+            {@render refused(takesTrouble)}
+        {/if}
+    </div>
+
+    <button
+        type="button"
+        role="checkbox"
+        aria-checked={favoritesOnly}
+        aria-labelledby="{id}-favorites-label"
+        aria-describedby="{id}-favorites"
+        title={favoritesHint}
+        disabled={unavailable}
         class={trigger}
+        onclick={() => tell("set_favorites_only", { enabled: !favoritesOnly })}
     >
-        <span class="text-muted" aria-hidden="true">Media types</span>
-        {@render answer(TAKES[folder.takes])}
-    </Menu>
+        <span id="{id}-favorites-label" class="mr-auto text-muted">
+            Only favorites
+        </span>
+        {#if favoritesOnly}
+            <span class="text-xs text-muted" aria-hidden="true">
+                This session
+            </span>
+        {/if}
+        <span
+            id="{id}-favorites"
+            class={unavailable ? "text-xs text-muted" : "sr-only"}
+        >
+            {favoritesHint}
+        </span>
+        <span
+            aria-hidden="true"
+            class="flex size-4 items-center justify-center rounded-sm border {favoritesOnly
+                ? 'border-ink bg-ink text-canvas'
+                : 'border-muted'}"
+        >
+            {#if favoritesOnly}
+                <Check size={12} strokeWidth={3} />
+            {/if}
+        </span>
+    </button>
 
     <!-- The naming stopped being a question when the folder named its first
          file. It is a thing that happened, not a control that was turned off. -->
     {#if folder.frozen}
         <div
             class={row}
-            title="Set at the first import and cannot change now, so every file here is named the same way."
+            title="The first import set this, so every file in this folder is named the same way."
         >
-            <span class="text-muted">File names</span>
+            <span class="shrink-0 text-muted">File names</span>
             <span class="ml-auto flex min-w-0 items-center gap-2">
                 <!-- A pattern of its own has no name, so it shows itself. -->
                 {#if preset}
                     <span class="truncate font-medium">{preset.name}</span>
                 {:else}
-                    <span class="truncate font-mono text-xs select-text"
-                        >{folder.layout}</span
-                    >
+                    <span class="truncate font-mono text-xs select-text">
+                        {folder.layout}
+                    </span>
                 {/if}
                 <Lock
                     size={12}
                     class="shrink-0 text-muted"
                     aria-hidden="true"
                 />
-                <span class="sr-only"
-                    >, locked: set at the first import, so every file here is
-                    named the same way</span
-                >
+                <span class="sr-only">
+                    , locked: the first import set this, so every file in this
+                    folder is named the same way
+                </span>
             </span>
         </div>
     {:else}
@@ -273,11 +396,13 @@
                 value={own ? OWN : folder.layout}
                 items={NAMES}
                 onchoose={pickLayout}
-                label="File names, saved with this folder"
-                title="Saved with this folder. Set for good at the first import."
+                label="File names"
+                title="Saved with this folder. The first import sets it for good."
                 class={trigger}
             >
-                <span class="text-muted" aria-hidden="true">File names</span>
+                <span class="shrink-0 text-muted" aria-hidden="true">
+                    File names
+                </span>
                 {@render answer(
                     own ? "A pattern of your own" : (preset?.name ?? ""),
                 )}
@@ -296,11 +421,25 @@
                         value={folder.layout}
                         aria-label="Naming pattern"
                         aria-invalid={trouble ? "true" : undefined}
-                        aria-describedby="{id}-help"
-                        oninput={() => (trouble = "")}
+                        aria-describedby={trouble || editing
+                            ? `${id}-help`
+                            : `${id}-example ${id}-help`}
+                        oninput={() => {
+                            trouble = ""
+                            editing = true
+                        }}
                         onchange={(event) => commit(event.currentTarget.value)}
                         class="{input} relative w-full font-mono text-xs"
                     />
+                    <!-- Rust names the example, as it will name the files. -->
+                    {#if !trouble && !editing}
+                        <p id="{id}-example" class="mt-2 text-xs break-all">
+                            <span class="text-muted">For example</span>
+                            <span class="font-mono select-text">
+                                {folder.example}
+                            </span>
+                        </p>
+                    {/if}
                     <p
                         id="{id}-help"
                         class="mt-2 text-xs text-pretty {trouble
@@ -308,30 +447,36 @@
                             : 'text-muted'}"
                     >
                         {#if trouble}
-                            <!-- Its tokens set as code, as in the hint. -->
-                            {#each trouble.split(/(\{[^}]*\})/) as part, index (index)}
-                                {#if part.startsWith("{")}
-                                    <span class="font-mono whitespace-nowrap"
-                                        >{part}</span
-                                    >
-                                {:else}
-                                    {part}
-                                {/if}
-                            {/each}
+                            <span role="alert">
+                                <!-- Its tokens set as code, as in the hint. -->
+                                {#each trouble.split(/(\{[^}]*\})/) as part, index (index)}
+                                    {#if part.startsWith("{")}
+                                        <span
+                                            class="font-mono whitespace-nowrap"
+                                        >
+                                            {part}
+                                        </span>
+                                    {:else}
+                                        {part}
+                                    {/if}
+                                {/each}
+                            </span>
                         {:else}
                             <!-- A token never breaks at its hyphens. -->
-                            <span class="font-mono whitespace-nowrap"
-                                >{"{name}"}</span
-                            >
+                            <span class="font-mono whitespace-nowrap">
+                                {"{name}"}
+                            </span>
                             is the iPhone’s name for the file,
-                            <span class="font-mono whitespace-nowrap"
-                                >{"{mtime:%Y-%m-%d}"}</span
-                            >
+                            <span class="font-mono whitespace-nowrap">
+                                {"{taken:%Y-%m-%d}"}
+                            </span>
                             is the date it was taken, and
                             <span class="font-mono">/</span> makes a folder.
                         {/if}
                     </p>
                 </div>
+            {:else if trouble}
+                {@render refused(trouble)}
             {/if}
         </div>
     {/if}

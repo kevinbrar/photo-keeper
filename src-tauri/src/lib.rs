@@ -1,7 +1,11 @@
+mod disks;
 mod keeper;
+mod land;
 mod library;
 mod phone;
 mod state;
+#[cfg(target_os = "linux")]
+mod video;
 
 use std::{
     collections::HashMap,
@@ -18,7 +22,8 @@ use tauri::{
 use library::{Library, read_folder};
 use phone::{copy_all, walk, watch};
 use state::{
-    End, Flow, Folder, FolderFacts, Import, Next, Range, Reading, Report, Roll, State, Takes,
+    End, Flow, Folder, FolderFacts, FolderReading, Import, Need, Next, Range, Reading, Report, Run,
+    Setting, State, Takes,
 };
 
 trait Context<T> {
@@ -31,8 +36,9 @@ impl<T, E: std::fmt::Display> Context<T> for Result<T, E> {
     }
 }
 
-/// Where we left off, the folder each phone imports into, and how large the
-/// window is drawn: all the app itself remembers. Every answer about
+/// Where we left off, the folder each phone imports into, how large the
+/// window is drawn, and whether to look for updates: all the app itself
+/// remembers. Every answer about
 /// importing belongs to a folder and lives in its rollport-library.db, so
 /// there are no preferences here to grow.
 #[derive(serde::Serialize, serde::Deserialize, Default)]
@@ -44,6 +50,8 @@ struct Remembered {
     zoom: Option<f64>,
     /// Where the second copy of the library is kept.
     second: Option<PathBuf>,
+    /// Set when you turn off the look for a newer Rollport as the app opens.
+    no_update_check: bool,
 }
 
 impl Remembered {
@@ -51,11 +59,17 @@ impl Remembered {
         Some(app.path().app_config_dir().ok()?.join("settings.json"))
     }
 
-    fn load(app: &AppHandle) -> Remembered {
-        Remembered::file(app)
-            .and_then(|file| fs::read(file).ok())
-            .and_then(|bytes| serde_json::from_slice::<Remembered>(&bytes).ok())
-            .unwrap_or_default()
+    /// Nothing remembered when there is no file yet; an error when there is
+    /// one that does not parse.
+    fn read(app: &AppHandle) -> Result<Remembered, String> {
+        Remembered::file(app).map_or(Ok(Remembered::default()), |file| Remembered::read_at(&file))
+    }
+
+    fn read_at(file: &Path) -> Result<Remembered, String> {
+        let Ok(bytes) = fs::read(file) else {
+            return Ok(Remembered::default());
+        };
+        serde_json::from_slice(&bytes).doing("cannot read settings.json")
     }
 
     /// Change what is remembered. One change at a time, each read fresh: a
@@ -64,18 +78,26 @@ impl Remembered {
         static CHANGING: Mutex<()> = Mutex::new(());
         let _one = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
 
-        let mut remembered = Remembered::load(app);
-        change(&mut remembered);
-        remembered.save(app);
+        // A file that does not parse may still be put right by hand; saving
+        // over it would forget every folder in it.
+        match Remembered::read(app) {
+            Ok(mut remembered) => {
+                change(&mut remembered);
+                remembered.save(app);
+            }
+            Err(reason) => note(app, &format!("{reason}; not changed")),
+        }
     }
 
     /// Written beside and renamed over, so a crash halfway leaves the old
     /// file whole rather than an empty one that forgets every folder.
     fn save(&self, app: &AppHandle) {
-        let Some(file) = Remembered::file(app) else {
-            return;
-        };
+        if let Some(file) = Remembered::file(app) {
+            self.save_at(&file)
+        }
+    }
 
+    fn save_at(&self, file: &Path) {
         if let Some(folder) = file.parent() {
             let _ = fs::create_dir_all(folder);
         }
@@ -86,17 +108,25 @@ impl Remembered {
 
         let beside = file.with_extension("json.new");
         if fs::write(&beside, json).is_ok() {
-            let _ = fs::rename(&beside, &file);
+            let _ = fs::rename(&beside, file);
         }
     }
 }
 
-struct Current(Mutex<State>);
+struct Current(Mutex<Held>);
 
-/// The state, locked. A panic under the lock must not take every later caller
-/// with it: each event replaces what it changes whole, so what a poisoned lock
-/// guards is still a state the window can be shown.
-fn lock(app: &AppHandle) -> MutexGuard<'_, State> {
+/// The state, and the view last sent of it, which equals the state's view
+/// but for what `resend` patches in. Only `with` and `resend` change either,
+/// so the two never part.
+struct Held {
+    state: State,
+    sent: Option<Flow>,
+}
+
+/// Locked. A panic under the lock must not take every later caller with it:
+/// each event replaces what it changes whole, so what a poisoned lock guards
+/// is still a state the window can be shown.
+fn held(app: &AppHandle) -> MutexGuard<'_, Held> {
     app.state::<Current>()
         .inner()
         .0
@@ -104,24 +134,53 @@ fn lock(app: &AppHandle) -> MutexGuard<'_, State> {
         .unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Look at the state without changing it.
+pub(crate) fn peek<T>(app: &AppHandle, look: impl FnOnce(&State) -> T) -> T {
+    look(&held(app).state)
+}
+
 /// Change the state and show the window. The view goes out under the lock, so
 /// views arrive in the order they were made. emit must not wait for the main
 /// thread: do not enable tauri's `tracing` feature.
 fn with<T>(app: &AppHandle, change: impl FnOnce(&mut State) -> T) -> T {
-    let mut state = lock(app);
-    let answer = change(&mut state);
-    let _ = app.emit("flow", state.view());
+    let mut held = held(app);
+    let answer = change(&mut held.state);
+    let view = held.state.view();
+    held.sent = Some(view.clone());
+    let _ = app.emit("flow", view);
     answer
 }
 
+/// A change to one part of the state, sent as the last view with that part
+/// patched in, rather than the whole camera roll counted again: the copy's
+/// progress five times a second, and a download's percent.
+fn resend(app: &AppHandle, change: impl FnOnce(&mut State), patch: impl FnOnce(&State, &mut Flow)) {
+    let mut held = held(app);
+    let Held { state, sent } = &mut *held;
+    change(state);
+    let view = match sent {
+        Some(view) => {
+            patch(state, view);
+            view.clone()
+        }
+        None => sent.insert(state.view()).clone(),
+    };
+    let _ = app.emit("flow", view);
+}
+
+/// How far the copy has got. Progress changes nothing but the run.
+pub(crate) fn progressed(app: &AppHandle, progress: state::Progress) {
+    resend(app, |state| state.progress(progress), State::patch_run);
+}
+
 /// Run a task; a panic becomes that task's failure.
-async fn guarded<T>(task: JoinHandle<Result<T, String>>) -> Result<T, String> {
+async fn guarded<T, E: From<String>>(task: JoinHandle<Result<T, E>>) -> Result<T, E> {
     match task.await {
         Ok(outcome) => outcome,
         Err(tauri::Error::JoinError(e)) if e.is_panic() => {
-            Err(format!("stopped unexpectedly: {}", said(e.into_panic())))
+            Err(format!("stopped unexpectedly: {}", said(e.into_panic())).into())
         }
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(e.to_string().into()),
     }
 }
 
@@ -137,51 +196,62 @@ fn said(panic: Box<dyn std::any::Any + Send>) -> String {
 /// Open a folder the person chose: say so at once, remember it, and read it
 /// without the lock.
 fn choose_folder(app: &AppHandle, path: PathBuf) {
-    let next = with(app, |state| {
-        let opening = state.choose_destination(path);
+    let next = with(app, |state| state.choose_destination(path));
+    remember(app);
+    follow(app, next)
+}
 
-        // The phone's folder changes even when it is the one already open.
-        Remembered::change(app, |remembered| {
-            if let Some(path) = &opening {
-                remembered.destination = Some(path.clone());
+/// Remember the folder in use and the folder of each phone, as the state has
+/// them now. Taken inside the change, so two saves land in the order made.
+fn remember(app: &AppHandle) {
+    Remembered::change(app, |remembered| {
+        peek(app, |state| {
+            if let Some(path) = state.folder.path() {
+                remembered.destination = Some(path.to_path_buf());
             }
             remembered.folders = state.folders.clone();
-        });
-
-        (state.reading_needed(), opening)
+        })
     });
-
-    follow(app, next)
 }
 
 /// Start what a change asks for: the camera roll to read, and the folder of a
 /// phone just taken.
-fn follow(app: &AppHandle, (reading, folder): Next) {
-    if let Some(path) = folder {
-        spawn(read(app.clone(), path));
+fn follow(app: &AppHandle, Next { reading, folder }: Next) {
+    if let Some(folder) = folder {
+        spawn(read(app.clone(), folder));
     }
 
     read_roll(app, reading)
 }
 
 /// Read a folder, and land what it says if we are still on it.
-async fn read(app: AppHandle, path: PathBuf) {
-    let read = facts(&path).await;
-    with(&app, |state| state.opened(&path, read))
+async fn read(app: AppHandle, reading: FolderReading) {
+    // No save in between: the read of a folder that has taken files says
+    // what its settings are, and one that saw them before a save would put
+    // the old choice back.
+    let _saving = SAVING.lock().await;
+    let read = facts(&app, &reading.0).await;
+    with(&app, |state| state.folder_read(reading, read))
 }
 
 /// What a folder holds, read without the lock. A panic is a broken folder,
 /// not one that stays "Opening" for ever; so is a network folder whose server
 /// has gone, which would otherwise hold a finished copy in Copying, refusing
 /// everything.
-async fn facts(path: &Path) -> Result<FolderFacts, String> {
-    let path = path.to_path_buf();
-    tokio::time::timeout(
-        FOLDER_ANSWERS,
-        guarded(spawn_blocking(move || read_folder(&path))),
-    )
-    .await
-    .unwrap_or_else(|_| Err("the folder stopped responding".into()))
+async fn facts(app: &AppHandle, path: &Path) -> Result<FolderFacts, String> {
+    let read = {
+        let path = path.to_path_buf();
+        tokio::time::timeout(
+            FOLDER_ANSWERS,
+            guarded(spawn_blocking(move || read_folder(&path))),
+        )
+        .await
+        .unwrap_or_else(|_| Err("the folder stopped responding".into()))
+    };
+    if let Err(reason) = &read {
+        note(app, &format!("cannot read {}: {reason}", path.display()));
+    }
+    read
 }
 
 /// Ample for a library on a slow network drive.
@@ -205,13 +275,17 @@ fn read_roll(app: &AppHandle, reading: Option<Reading>) {
             }))
             .await;
 
+            let failed = walked.as_ref().err().cloned();
             if !with(&app, |state| state.roll_read(ticket, walked)) {
                 return;
+            }
+            if let Some(reason) = failed {
+                note(&app, &format!("cannot read the camera roll: {reason}"));
             }
 
             tokio::time::sleep(LOOK_AGAIN).await;
 
-            if lock(&app).reading(ticket).is_none() {
+            if !peek(&app, |state| state.reads(ticket)) {
                 return;
             }
         }
@@ -232,24 +306,30 @@ async fn start_import(app: AppHandle) {
         return;
     }
 
+    // An import takes the settings a save in flight is about to change.
+    let saving = SAVING.lock().await;
+    let import = with(&app, |state| state.start_import());
+    drop(saving);
+
     let Some(Import {
         udid,
         path,
         settings,
         media,
         cancel,
-    }) = with(&app, |state| {
-        let import = state.start_import()?;
-
-        Remembered::change(&app, |remembered| {
-            remembered.folders = state.folders.clone()
-        });
-
-        Some(import)
-    })
+        about,
+    }) = import
     else {
         return;
     };
+
+    // The phone imports into this folder from now on.
+    remember(&app);
+
+    note(
+        &app,
+        &format!("importing {} files into {}", media.len(), path.display()),
+    );
 
     // Guarded, so a panic ends the run as a failure. Otherwise the run stays
     // copying for ever, everything is refused, and Stop reaches nothing.
@@ -259,34 +339,72 @@ async fn start_import(app: AppHandle) {
     }))
     .await;
 
-    // Before a file moved: the phone would not talk, or rollport-library.db would not open.
-    let report = run.unwrap_or_else(|reason| Report {
-        imported: 0,
-        bytes: 0,
-        seconds: 0,
-        end: End::Failed { reason },
-        trouble: None,
-        newest: Vec::new(),
-        udid,
-    });
+    // Before a file moved: the phone would not talk, another import holds the
+    // folder, or rollport-library.db would not open. A phone that needs a tap
+    // or its passcode says so as it would before an import.
+    let report = match run {
+        Ok(report) => report,
+        Err(need @ (Need::Unlock | Need::Trust | Need::Replug)) => {
+            note(&app, &format!("import refused: {need}"));
+            let next = with(&app, State::refused);
+            return follow(&app, next);
+        }
+        Err(Need::Failed { reason }) => Report::ended(&udid, End::Failed { reason }),
+    };
 
     // The folder is a library now, or holds more than it did, and it is the
     // one that knows how much room is left. Landed with the report, so the
     // report never shows beside the old count.
-    let read = facts(&path).await;
-    let next = with(&app, |state| state.copied(report, &path, read));
+    let read = facts(&app, &path).await;
+    let next = with(&app, |state| state.copied(report, &about, &path, read));
+    if let Some(Run::Finished(report)) = peek(&app, |state| state.run.clone()) {
+        note(&app, &format!("import finished\n{}", report.details));
+    }
+
     follow(&app, next)
 }
 
-/// Stop the copy after the files it is on.
+/// One line in the log, for whoever looks into a problem later: the window
+/// shows what matters now, and the Windows build has no console. Kept small:
+/// past a megabyte the log starts again and the last one is kept beside it.
+/// A line that repeats the one before is said once: a locked phone fails
+/// every few seconds for as long as it stays locked.
+fn note(app: &AppHandle, line: &str) {
+    use std::io::Write;
+
+    // One writer at a time, so two never rotate at once or mix their lines.
+    static LAST: Mutex<String> = Mutex::new(String::new());
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    if *last == line {
+        return;
+    }
+    line.clone_into(&mut last);
+
+    let Ok(dir) = app.path().app_log_dir() else {
+        return;
+    };
+    let _ = fs::create_dir_all(&dir);
+    let path = dir.join("rollport.log");
+
+    if fs::metadata(&path).is_ok_and(|meta| meta.len() > 1_000_000) {
+        let _ = fs::rename(&path, dir.join("rollport.old.log"));
+    }
+
+    if let Ok(mut log) = fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+        let _ = log.write_all(format!("{now} {line}\n").as_bytes());
+    }
+}
+
+/// Stop the copy at the next chunk of each file it is on.
 #[tauri::command]
 async fn cancel_import(app: AppHandle) {
-    lock(&app).stop()
+    peek(&app, State::stop)
 }
 
 #[tauri::command]
 async fn flow(app: AppHandle) -> Flow {
-    lock(&app).view()
+    peek(&app, State::view)
 }
 
 /// Commit the pick: the highlighted row becomes the device we import from.
@@ -324,10 +442,10 @@ async fn choose_destination(app: AppHandle) {
 async fn use_suggested_destination(app: AppHandle) {
     // Copied out first: a guard borrowed in a `let … else` lives to the
     // end of the function, and choose_folder locks again.
-    let suggested = match &lock(&app).folder {
+    let suggested = peek(&app, |state| match &state.folder {
         Folder::Unset { suggested } => suggested.clone(),
         _ => None,
-    };
+    });
     let Some(path) = suggested else {
         return;
     };
@@ -335,22 +453,6 @@ async fn use_suggested_destination(app: AppHandle) {
     // If it cannot be made, opening it says so, as for any missing folder.
     let _ = fs::create_dir_all(&path);
     choose_folder(&app, path)
-}
-
-/// The phone a file is on, if it is the phone we are on and the window was
-/// told about that file: a photo the walk has announced, or once it has ended,
-/// a file it found. The window asks for prints of what it was told about,
-/// never for whatever it names.
-fn phone_of(app: &AppHandle, udid: &str, path: &str) -> Option<String> {
-    let state = lock(app);
-    let phone = state.phone.as_ref().filter(|phone| phone.udid == udid)?;
-
-    let known = match phone.roll.as_ref()? {
-        Roll::Reading { announced, .. } => announced.iter().any(|file| file == path),
-        Roll::Done { media } => media.iter().any(|file| file.path == path),
-    };
-
-    known.then(|| phone.udid.clone())
 }
 
 /// Serve `thumb://localhost/<udid><path on the phone>` as that file's
@@ -370,20 +472,25 @@ fn serve_thumbnail(
         Some((udid, rest)) => (udid, format!("/{rest}")),
         None => ("", picture.clone()),
     };
-    let udid = phone_of(app, udid, &path);
+    let udid = peek(app, |state| state.shows(udid, &path)).then(|| udid.to_string());
 
-    tauri::async_runtime::spawn(async move {
+    spawn(async move {
         let jpeg = match udid {
             Some(udid) => phone::thumbnail(&udid, &path).await.ok(),
             None => None,
         };
 
         let response = match jpeg {
+            // A photo's path names one photo for as long as it is on the
+            // phone, so the window asks for it once. A missing one may come
+            // when the phone is unlocked, so that answer is never kept.
             Some(jpeg) => tauri::http::Response::builder()
                 .header(tauri::http::header::CONTENT_TYPE, "image/jpeg")
+                .header(tauri::http::header::CACHE_CONTROL, "private, max-age=3600")
                 .body(jpeg),
             None => tauri::http::Response::builder()
                 .status(404)
+                .header(tauri::http::header::CACHE_CONTROL, "no-store")
                 .body(Vec::new()),
         };
 
@@ -406,20 +513,14 @@ fn dropped(app: &AppHandle, event: &tauri::WindowEvent) {
     }
 }
 
-/// The close button, ⌘W and Alt+F4 during an import ask first.
+/// The close button, ⌘W and Alt+F4 quit as Quit does: during an import they
+/// ask first.
 fn closing(window: &tauri::Window, event: &tauri::WindowEvent) {
     if window.label() != "main" {
         return;
     }
 
     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-        // Copied out first: the guard would otherwise live through quit(),
-        // which locks again.
-        let copying = lock(window.app_handle()).copying();
-        if !copying {
-            // The library window goes with it: the app is one thing to close.
-            return window.app_handle().exit(0);
-        }
         api.prevent_close();
         quit(window.app_handle().clone())
     }
@@ -432,11 +533,11 @@ fn quit(app: AppHandle) {
     const QUIT: &str = "Quit";
     const KEEP: &str = "Keep importing";
 
-    if !lock(&app).copying() {
+    if !peek(&app, State::copying) {
         return app.exit(0);
     }
 
-    tauri::async_runtime::spawn(async move {
+    spawn(async move {
         let mut question = rfd::AsyncMessageDialog::new()
             .set_level(rfd::MessageLevel::Warning)
             .set_title("Quit Photo Keeper?")
@@ -450,7 +551,7 @@ fn quit(app: AppHandle) {
         }
 
         if question.show().await == rfd::MessageDialogResult::Custom(QUIT.into()) {
-            lock(&app).stop();
+            peek(&app, State::stop);
             app.exit(0)
         }
     });
@@ -472,18 +573,98 @@ struct Places {
     second: Option<PathBuf>,
     /// The second copy's disk is plugged in.
     second_there: bool,
+    /// Both are on one physical drive; None when that cannot be told.
+    same_disk: Option<bool>,
     importing: bool,
+    /// "Check now" reads from the drives, not from memory.
+    reads_drive: bool,
+    videos: Videos,
+}
+
+/// Whether the library window may put a video on the page, and the address
+/// its place in the library goes after; None is Tauri's own address.
+#[derive(serde::Serialize)]
+struct Videos {
+    play: bool,
+    base: Option<String>,
+}
+
+/// Set once the library window's page has died: a video is what kills one, so
+/// none is shown again until the app is opened anew.
+#[cfg(target_os = "linux")]
+static PAGE_DIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_os = "linux")]
+fn videos(app: &AppHandle) -> Videos {
+    static BASE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+    let play = !PAGE_DIED.load(std::sync::atomic::Ordering::SeqCst) && video::plays();
+    let base = play
+        .then(|| {
+            BASE.get_or_init(|| {
+                let teller = app.clone();
+                video::serve_from(move || {
+                    peek(&teller, |state| state.folder.path().map(PathBuf::from))
+                })
+                .inspect_err(|e| note(app, &format!("cannot serve videos: {e}")))
+                .ok()
+            })
+            .clone()
+        })
+        .flatten();
+
+    Videos {
+        play: base.is_some(),
+        base,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn videos(_: &AppHandle) -> Videos {
+    Videos {
+        play: true,
+        base: None,
+    }
+}
+
+/// WebKitGTK draws a page in a process of its own, and one that dies leaves an
+/// empty window. The page is opened again, without videos, and a few times at
+/// most: a page that dies without them would die for ever.
+#[cfg(target_os = "linux")]
+fn revive(window: &WebviewWindow) {
+    use webkit2gtk::WebViewExt;
+
+    let app = window.app_handle().clone();
+    let _ = window.with_webview(move |webview| {
+        // Of this window: closed and opened, it starts again.
+        let deaths = std::cell::Cell::new(0);
+        webview
+            .inner()
+            .connect_web_process_terminated(move |page, why| {
+                PAGE_DIED.store(true, std::sync::atomic::Ordering::SeqCst);
+                deaths.set(deaths.get() + 1);
+                note(&app, &format!("the library page died: {why:?}"));
+                if deaths.get() <= 3 {
+                    page.reload();
+                }
+            });
+    });
 }
 
 fn places(app: &AppHandle) -> Places {
-    let (folder, importing) = {
-        let state = lock(app);
+    let (folder, importing) = peek(app, |state| {
         (state.folder.path().map(PathBuf::from), state.copying())
-    };
-    let second = Remembered::load(app).second;
+    });
+    let second = Remembered::read(app).unwrap_or_default().second;
 
     Places {
         second_there: second.as_ref().is_some_and(|path| path.is_dir()),
+        same_disk: folder
+            .as_deref()
+            .zip(second.as_deref())
+            .and_then(|(folder, second)| disks::same_drive(folder, second)),
+        videos: videos(app),
+        reads_drive: keeper::READS_DRIVE,
         folder,
         second,
         importing,
@@ -498,13 +679,22 @@ async fn open_library(app: AppHandle) -> Result<(), String> {
         return window.set_focus().doing("cannot show the library");
     }
 
-    tauri::WebviewWindowBuilder::new(&app, "library", tauri::WebviewUrl::App("/#/library".into()))
-        .title("Photo Keeper")
-        .inner_size(1100.0, 760.0)
-        .min_inner_size(640.0, 480.0)
-        .build()
-        .map(|_| ())
-        .doing("cannot show the library")
+    tauri::WebviewWindowBuilder::new(
+        &app,
+        "library",
+        tauri::WebviewUrl::App("library.html".into()),
+    )
+    .title("Photo Keeper")
+    .inner_size(1100.0, 760.0)
+    .min_inner_size(640.0, 480.0)
+    .build()
+    .map(|window| {
+        #[cfg(target_os = "linux")]
+        revive(&window);
+        #[cfg(not(target_os = "linux"))]
+        let _ = window;
+    })
+    .doing("cannot show the library")
 }
 
 #[tauri::command]
@@ -556,7 +746,7 @@ async fn work<T: Send + 'static>(
 
     let working = app.state::<Working>();
 
-    if lock(app).copying() {
+    if peek(app, State::copying) {
         return Err("Wait for the import to finish first.".into());
     }
     if working.busy.swap(true, Ordering::SeqCst) {
@@ -636,41 +826,49 @@ async fn open_item(app: AppHandle, path: String) -> Result<(), String> {
 /// Show the destination in the file manager.
 #[tauri::command]
 async fn reveal_destination(app: AppHandle) {
-    let Some(destination) = lock(&app).folder.path().map(PathBuf::from) else {
+    let Some(destination) = peek(&app, |state| state.folder.path().map(PathBuf::from)) else {
         return;
     };
 
     open(destination.into_os_string())
 }
 
-/// Where the help pages are on the site.
+/// Photo Keeper's own help: how to use it, from the start.
+const OUR_HELP: &str = "https://github.com/kevinbrar/photo-keeper#using-it";
+
+/// Where Rollport's help pages are: what goes wrong between a computer and
+/// an iPhone is the same for both.
 const HELP: &str = "https://artificiadrian.github.io/rollport/help";
+
+/// The site's download page, for a copy that does not update itself.
+const DOWNLOAD: &str = "https://artificiadrian.github.io/rollport/download";
 
 #[derive(serde::Deserialize, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
 enum Page {
     Help,
+    Download,
     Troubleshooting,
     #[serde(rename = "apple-devices")]
     AppleDevices,
-    /// Troubleshooting, opened at "Linux does not find the iPhone".
-    #[serde(rename = "linux-usbmuxd")]
-    LinuxUsbmuxd,
 }
 
-/// Open a help page, or the Store page of Apple Devices, in the browser. A help
-/// page is told the version, so it can speak to the one that asked.
+/// Open a help page, or the Store page of Apple Devices, in the browser.
+/// `section` is the id of a part of Troubleshooting to open it at.
 #[tauri::command]
-fn show_help(app: AppHandle, page: Page) {
-    let version = &app.package_info().version;
+fn show_help(page: Page, section: Option<String>) {
+    // An id is lowercase words joined by hyphens; anything else would change
+    // the address rather than name a place on the page.
+    let at = section
+        .filter(|id| id.chars().all(|c| c.is_ascii_lowercase() || c == '-'))
+        .map(|id| format!("#{id}"))
+        .unwrap_or_default();
     open(match page {
-        Page::Help => format!("{HELP}?version={version}").into(),
-        Page::Troubleshooting => format!("{HELP}/troubleshooting?version={version}").into(),
+        Page::Help => OUR_HELP.into(),
+        Page::Download => DOWNLOAD.into(),
+        Page::Troubleshooting => format!("{HELP}/troubleshooting{at}").into(),
         // The Store page the README and the site link to.
         Page::AppleDevices => "https://apps.microsoft.com/detail/9np83lwlpz9k".into(),
-        Page::LinuxUsbmuxd => {
-            format!("{HELP}/troubleshooting?version={version}#linux-usbmuxd").into()
-        }
     })
 }
 
@@ -694,68 +892,89 @@ async fn set_range(range: Range, app: AppHandle) {
     with(&app, |state| state.set_range(range))
 }
 
+/// Limit imports to favorites for this session without changing the folder's settings.
+#[tauri::command]
+async fn set_favorites_only(enabled: bool, app: AppHandle) {
+    with(&app, |state| state.set_favorites_only(enabled))
+}
+
 /// What this folder takes in, from now on.
 #[tauri::command]
-async fn set_takes(takes: Takes, app: AppHandle) {
-    let changed = with(&app, |state| state.set_takes(takes));
-    write_settings(&app, changed).await
+async fn set_takes(takes: Takes, app: AppHandle) -> Result<(), String> {
+    save_setting(&app, Setting::Takes(takes)).await
 }
 
 /// Say what this folder names files, or hear why it cannot.
 #[tauri::command]
-async fn set_layout(layout: String, app: AppHandle) -> Result<(), &'static str> {
-    let changed = with(&app, |state| state.set_layout(layout))?;
-    write_settings(&app, changed).await;
+async fn set_layout(layout: String, app: AppHandle) -> Result<(), String> {
+    save_setting(&app, Setting::Layout(layout)).await
+}
+
+/// Held while a setting is saved, so an import or a read of the folder never
+/// starts from a choice that is half on disk.
+static SAVING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Write a setting into the folder's rollport-library.db, then into the state.
+/// The window shows a choice only once it is saved.
+async fn save_setting(app: &AppHandle, setting: Setting) -> Result<(), String> {
+    // The folder the choice was made for, before waiting on another save.
+    let destination = peek(app, |state| state.folder.path().map(PathBuf::from));
+    let _saving = SAVING.lock().await;
+    let Some(path) = peek(app, |state| state.folder_for(&setting))? else {
+        return Ok(());
+    };
+    if Some(&path) != destination.as_ref() {
+        return Err("The destination folder changed. Choose the setting again.".into());
+    }
+
+    let setting = guarded(spawn_blocking({
+        let path = path.clone();
+        move || {
+            write_setting(&path, &setting)?;
+            Ok::<_, String>(setting)
+        }
+    }))
+    .await
+    .inspect_err(|reason| {
+        note(
+            app,
+            &format!("cannot save the settings of {}: {reason}", path.display()),
+        );
+    })?;
+    with(app, |state| state.setting_saved(&path, setting));
     Ok(())
 }
 
-/// Write the settings the state holds into the folder's rollport-library.db, if it has
-/// one; a folder that has not imported gets them with its first import. A
-/// failed write is only logged: the next copy writes them again.
-async fn write_settings(app: &AppHandle, path: Option<PathBuf>) {
-    let Some(path) = path else {
-        return;
+fn write_setting(path: &Path, setting: &Setting) -> Result<(), String> {
+    let Some(library) = Library::open(path)? else {
+        // The first import creates the library with the choices in memory.
+        return Ok(());
     };
 
-    let written = guarded(spawn_blocking({
-        let (app, path) = (app.clone(), path.clone());
-
-        move || {
-            // One write at a time, each of what the state holds when it starts,
-            // so an earlier answer never lands after a later one.
-            static WRITING: Mutex<()> = Mutex::new(());
-            let _one = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
-
-            let settings = match &lock(&app).folder {
-                Folder::Known { path: on, facts } if *on == path => facts.settings.clone(),
-                _ => return Ok(()),
-            };
-
-            if !Library::claimed(&path)? {
-                return Ok(());
+    // An import in another window reads the layout once and names every file
+    // with it, so the layout changes only while no import holds the folder.
+    let _lock = match setting {
+        Setting::Layout(_) => match phone::lock_folder(path)? {
+            Some(Some(lock)) => Some(lock),
+            None => return Err("Another import is running. Try again when it finishes.".into()),
+            Some(None) => {
+                return Err(
+                    "This drive cannot lock the folder, so Photo Keeper kept the naming as it was."
+                        .into(),
+                );
             }
+        },
+        Setting::Takes(_) => None,
+    };
 
-            Library::open(&path)?.write_settings(&settings)
-        }
-    }))
-    .await;
-
-    if let Err(reason) = written {
-        eprintln!("cannot save the settings of {}: {reason}", path.display())
-    }
+    library.write_setting(setting)
 }
 
 /// Look at the camera roll and the folder again, after a failure or a photo
 /// taken since.
 #[tauri::command]
 async fn rescan(app: AppHandle) {
-    let (reading, folder) = with(&app, |state| state.rescan());
-    read_roll(&app, reading);
-
-    if let Some(path) = folder {
-        let read = facts(&path).await;
-        with(&app, |state| state.reread(&path, read))
-    }
+    follow(&app, with(&app, |state| state.rescan()))
 }
 
 /// The sizes ⌘+ and ⌘− step through. The layout is drawn for 1; smaller has
@@ -899,13 +1118,203 @@ fn menu(app: &AppHandle) -> tauri::Result<()> {
             "actual" => Step::Actual,
             "in" => Step::In,
             "out" => Step::Out,
-            "help" => return show_help(app.clone(), Page::Help),
+            "help" => return show_help(Page::Help, None),
             "quit" => return quit(app.clone()),
             _ => return,
         };
         zoom_by(app, step)
     });
     Ok(())
+}
+
+/// The newer Rollport found, which downloads and installs itself. The state
+/// holds only what the window is shown of it.
+struct Found(Mutex<Option<tauri_plugin_updater::Update>>);
+
+/// Photo Keeper does not update itself. What this code would find is
+/// Rollport's newest release, which has no checksums, second copy or check,
+/// and installing it would replace this app. tauri.conf.json names no place
+/// to look either. Rollport's code stays, unused, so its changes merge.
+const UPDATES: bool = false;
+
+/// Ask whether a newer Rollport is out, once, as the app opens. Offline, or
+/// with no release for this system, nothing changes: the app works the same
+/// without it. A dev build is not a release, so it never asks.
+async fn check_update(app: AppHandle) {
+    use tauri_plugin_updater::UpdaterExt;
+
+    if !UPDATES || cfg!(debug_assertions) {
+        return;
+    }
+
+    match async { app.updater()?.check().await }.await {
+        Ok(Some(update)) => {
+            // Kept only when the state takes it, so Install installs the
+            // version the window names. Found is never locked while the
+            // state is waited for.
+            with(&app, |state| {
+                if state.found(update.version.clone(), updates_itself()) {
+                    *app.state::<Found>()
+                        .0
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner) = Some(update);
+                }
+            })
+        }
+        Ok(None) => {}
+        Err(e) => note(&app, &format!("no update: {e}")),
+    }
+}
+
+/// Whether this copy can replace itself. The portable Windows program
+/// carries the installer's bundle type too, so only the uninstaller the
+/// installer writes beside it tells an installed copy apart.
+fn updates_itself() -> bool {
+    if cfg!(windows) {
+        std::env::current_exe()
+            .ok()
+            .and_then(|program| Some(program.parent()?.join("uninstall.exe")))
+            .is_some_and(|uninstaller| uninstaller.exists())
+    } else if cfg!(target_os = "macos") {
+        // Run from the disk image, or from the read-only copy macOS makes of
+        // an app it has not moved yet, it cannot replace itself.
+        std::env::current_exe().is_ok_and(|program| {
+            let path = program.to_string_lossy();
+            !path.starts_with("/Volumes/") && !path.contains("/AppTranslocation/")
+        })
+    } else {
+        tauri::utils::platform::bundle_type().is_some()
+    }
+}
+
+/// Download the offered Rollport, showing how far it is, then install it and
+/// start it. On Windows `install` ends the app itself. A download that fails
+/// or stalls can be tried again; an install that fails would fail again, so
+/// the download page is offered. Cancel, or an import, ends the download
+/// through its ticket.
+#[tauri::command]
+async fn install_update(app: AppHandle) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{Duration, Instant};
+    use tauri_plugin_updater::Error;
+
+    /// No byte for this long, and the download counts as failed. Only a
+    /// stall ends it, so a slow line still gets there.
+    const STALL: Duration = Duration::from_secs(60);
+
+    let Some(update) = app
+        .state::<Found>()
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+    else {
+        return;
+    };
+    let Some(ticket) = with(&app, |state| state.start_download()) else {
+        return;
+    };
+
+    // Milliseconds since `start` when the last bytes came.
+    let start = Instant::now();
+    let last = AtomicU64::new(0);
+    let mut got = 0u64;
+    let mut shown = None;
+    let download = update.download(
+        |chunk, total| {
+            got += chunk as u64;
+            last.store(start.elapsed().as_millis() as u64, Ordering::Relaxed);
+            // The window hears of each percent, or each megabyte when the
+            // size is unknown, not of every chunk.
+            let step = total.map_or(got >> 20, |total| got * 100 / total.max(1));
+            if shown != Some(step) {
+                shown = Some(step);
+                resend(
+                    &app,
+                    |state| state.downloading(ticket, got, total),
+                    State::patch_updates,
+                );
+            }
+        },
+        || {},
+    );
+
+    // Ends the download when nobody waits for it, or nothing has come for
+    // too long: true for a stall.
+    let watched = async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            if !peek(&app, |state| state.fetching(ticket)) {
+                return false;
+            }
+            let quiet = start
+                .elapsed()
+                .saturating_sub(Duration::from_millis(last.load(Ordering::Relaxed)));
+            if quiet > STALL {
+                return true;
+            }
+        }
+    };
+
+    let failed = tokio::select! {
+        done = download => match done {
+            Ok(bytes) => Ok(bytes),
+            Err(e) => {
+                note(&app, &format!("cannot download the update: {e}"));
+                Err(match e {
+                    Error::Reqwest(_) => "No connection",
+                    // The server answered, but not with the file.
+                    Error::Network(_) => "Download not available",
+                    Error::Minisign(_) | Error::SignatureUtf8(_) => "The download failed its check",
+                    _ => "Could not download",
+                })
+            }
+        },
+        stalled = watched => {
+            if !stalled {
+                return;
+            }
+            note(&app, "the update download stalled");
+            Err("Connection lost")
+        }
+    };
+
+    let bytes = match failed {
+        Ok(bytes) => bytes,
+        Err(reason) => return with(&app, |state| state.download_failed(ticket, reason)),
+    };
+
+    if !with(&app, |state| state.downloaded(ticket)) {
+        return;
+    }
+
+    let installed = guarded(spawn_blocking(move || {
+        update.install(&bytes).map_err(|e| e.to_string())
+    }))
+    .await;
+    match installed {
+        Ok(()) => app.restart(),
+        Err(reason) => {
+            note(&app, &format!("cannot install the update: {reason}"));
+            with(&app, |state| state.install_failed())
+        }
+    }
+}
+
+/// Stop the update's download; it is offered again.
+#[tauri::command]
+fn cancel_update(app: AppHandle) {
+    with(&app, |state| state.cancel_update());
+}
+
+/// Look for a newer Rollport as the app opens, or not. Turned on, it looks
+/// now.
+#[tauri::command]
+fn set_update_check(app: AppHandle, check: bool) {
+    Remembered::change(&app, |remembered| remembered.no_update_check = !check);
+    if with(&app, |state| state.set_update_check(check)) {
+        spawn(check_update(app));
+    }
 }
 
 pub fn run() {
@@ -916,6 +1325,26 @@ pub fn run() {
         && std::env::var_os("__NV_DISABLE_EXPLICIT_SYNC").is_none()
     {
         unsafe { std::env::set_var("__NV_DISABLE_EXPLICIT_SYNC", "1") };
+    }
+
+    // NVIDIA's driver dies in GStreamer's OpenGL when WebKitGTK puts a video on
+    // the page, and takes the page with it. Without that step the frames take
+    // the way through memory. Safe for the same reason.
+    #[cfg(target_os = "linux")]
+    if std::path::Path::new("/proc/driver/nvidia").exists()
+        && std::env::var_os("WEBKIT_GST_DISABLE_GL_SINK").is_none()
+    {
+        unsafe { std::env::set_var("WEBKIT_GST_DISABLE_GL_SINK", "1") };
+    }
+
+    // NVIDIA's own decoder stops at the first frame of an HEVC video, which is
+    // what an iPhone films. gst-libav's go first where they are installed;
+    // where they are not this changes nothing.
+    #[cfg(target_os = "linux")]
+    if std::path::Path::new("/proc/driver/nvidia").exists()
+        && std::env::var_os("GST_PLUGIN_FEATURE_RANK").is_none()
+    {
+        unsafe { std::env::set_var("GST_PLUGIN_FEATURE_RANK", "avdec_h264:MAX,avdec_h265:MAX") };
     }
 
     // WebKitGTK aborts on a view transition when it draws without the GPU
@@ -932,10 +1361,12 @@ pub fn run() {
 
     tauri::Builder::default()
         .append_invoke_initialization_script(format!(
-            "window.__ROLLPORT_NO_TRANSITIONS__ = {no_transitions};"
+            "window.__ROLLPORT_NO_TRANSITIONS__ = {no_transitions}; window.__ROLLPORT_VERSION__ = {:?};",
+            env!("CARGO_PKG_VERSION")
         ))
-        .manage(Current(Mutex::new(State::new())))
         .manage(Working::default())
+        .manage(Found(Mutex::new(None)))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .register_asynchronous_uri_scheme_protocol("thumb", |context, request, responder| {
             serve_thumbnail(context.app_handle(), request, responder)
         })
@@ -948,37 +1379,59 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
 
+            // A panic outside a guarded task would leave no trace on Windows.
+            let previous = std::panic::take_hook();
+            std::panic::set_hook(Box::new({
+                let handle = handle.clone();
+                move |panic| {
+                    note(&handle, &format!("panic: {panic}"));
+                    previous(panic)
+                }
+            }));
+
+            // A file that does not parse is left for a person to put right,
+            // and the app starts as if it had none.
+            let remembered = Remembered::read(&handle).unwrap_or_else(|reason| {
+                note(&handle, &reason);
+                Remembered::default()
+            });
+            let check_updates = !remembered.no_update_check;
+
+            // First, before anything can ask for it.
+            let mut state = State::new(
+                handle
+                    .path()
+                    .picture_dir()
+                    .ok()
+                    .map(|pictures| pictures.join("iPhone")),
+                remembered.destination.clone(),
+                remembered.folders,
+                check_updates,
+            );
+            let folder = remembered.destination.map(|path| state.start_folder_reading(path));
+            handle.manage(Current(Mutex::new(Held { state, sent: None })));
+
             #[cfg(target_os = "macos")]
             menu(&handle)?;
 
             // Hidden until it has its size, so it does not open small and then
             // jump.
             if let Some(window) = handle.get_webview_window("main") {
-                let zoom = Remembered::load(&handle).zoom.unwrap_or(1.0);
-                zoom_to(&handle, &window, zoom);
+                zoom_to(&handle, &window, remembered.zoom.unwrap_or(1.0));
                 window.show()?;
+                // After an update Tauri reopens the app in the background
+                // (`open -g` on macOS), which leaves the window behind
+                // whatever was in front, so it looks as if nothing reopened.
+                window.set_focus()?;
             }
 
-            // Pictures is asked of the app, which the state is made before.
-            with(&handle, |state| {
-                state.folder = Folder::Unset {
-                    suggested: handle
-                        .path()
-                        .picture_dir()
-                        .ok()
-                        .map(|pictures| pictures.join("iPhone")),
-                }
-            });
+            // Where you left off, opened as the state was made.
+            if let Some(folder) = folder {
+                spawn(read(handle.clone(), folder));
+            }
 
-            with(&handle, |state| {
-                state.folders = Remembered::load(&handle).folders;
-            });
-
-            // Opening where you left off is the same answer as choosing it.
-            // The one write back it costs is the path we just read, put back
-            // exactly as it was.
-            if let Some(folder) = Remembered::load(&handle).destination {
-                choose_folder(&handle, folder)
+            if check_updates {
+                spawn(check_update(handle.clone()));
             }
 
             // The listen stream borrows its connection and is not Send, so it
@@ -994,11 +1447,15 @@ pub fn run() {
             start_import,
             cancel_import,
             set_range,
+            set_favorites_only,
             set_takes,
             set_layout,
             rescan,
             reveal_destination,
             show_help,
+            install_update,
+            cancel_update,
+            set_update_check,
             zoom,
             open_library,
             library_places,
@@ -1015,11 +1472,92 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    use super::{Library, Remembered, Setting, Takes, phone, write_setting};
+
+    #[test]
+    fn a_layout_save_cannot_change_the_layout_during_an_import() {
+        let dir = std::env::temp_dir().join(format!("rollport-layout-lock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let library = Library::create(&dir).unwrap();
+        library
+            .write_setting(&Setting::Layout("{name}".into()))
+            .unwrap();
+        let import_lock = phone::lock_folder(&dir).unwrap().unwrap().unwrap();
+        let new_layout = Setting::Layout("new_{name}".into());
+        assert!(write_setting(&dir, &new_layout).is_err());
+        assert_eq!(
+            library.setting("layout").unwrap().as_deref(),
+            Some("{name}")
+        );
+
+        drop(import_lock);
+        write_setting(&dir, &new_layout).unwrap();
+        write_setting(&dir, &Setting::Takes(Takes::read("photos"))).unwrap();
+        assert_eq!(
+            library.setting("layout").unwrap().as_deref(),
+            Some("new_{name}")
+        );
+
+        drop(library);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// No file is nothing remembered; what is saved reads back, also the
+    /// name 0.3.0 wrote; a file that does not parse is an error, not a
+    /// blank that would be saved over it.
+    #[test]
+    fn what_the_app_remembers_reads_back() {
+        let dir = std::env::temp_dir().join(format!("rollport-remembered-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("settings.json");
+        assert!(Remembered::read_at(&file).unwrap().destination.is_none());
+
+        Remembered {
+            destination: Some("/tmp/x".into()),
+            folders: [("key".into(), "/tmp/y".into())].into(),
+            zoom: Some(1.25),
+            second: Some("/tmp/z".into()),
+            no_update_check: true,
+        }
+        .save_at(&file);
+        assert!(!dir.join("settings.json.new").exists());
+
+        let read = Remembered::read_at(&file).unwrap();
+        assert_eq!(read.destination, Some("/tmp/x".into()));
+        assert_eq!(read.folders.get("key"), Some(&"/tmp/y".into()));
+        assert_eq!(read.zoom, Some(1.25));
+        assert_eq!(read.second, Some("/tmp/z".into()));
+        assert!(read.no_update_check);
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("no_update_check")
+        );
+
+        std::fs::write(&file, "{ not json").unwrap();
+        assert!(Remembered::read_at(&file).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Rollport's update would replace this app with one that checks nothing.
+    #[test]
+    fn nothing_can_replace_this_app_with_rollport() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(
+            config["plugins"]["updater"]["endpoints"],
+            serde_json::json!([])
+        );
+        assert_eq!(config["bundle"]["createUpdaterArtifacts"], false);
+        assert_eq!(config["identifier"], "com.kevinbrar.photokeeper");
+    }
+
     #[test]
     fn a_panic_in_a_guarded_task_is_its_failure() {
-        let failed = tauri::async_runtime::block_on(super::guarded::<()>(super::spawn(async {
-            panic!("the phone went away")
-        })));
+        let failed =
+            tauri::async_runtime::block_on(super::guarded::<(), String>(super::spawn(async {
+                panic!("the phone went away")
+            })));
 
         assert_eq!(
             failed,

@@ -9,15 +9,54 @@
 - The second copy can take over as the library: once it holds every photo,
   "Update second copy" adds what the library has imported to the second
   copy's `rollport-library.db` (11 Rust tests).
-- The "safe to delete" wording: 8 tests.
-- Library window: photos by month, year jump, full-size view, HEIC decoding.
+- What the check says, and that nothing in the window, in Rust or in the README
+  invites deleting from the iPhone (`verdict*.test.ts`, `words.test.ts`).
+- Two folders on one physical drive are noticed on Linux: partitions,
+  encryption, LVM, RAID, btrfs, disk images (`src-tauri/src/disks/`).
+- Library window: photos by month, year jump, full-size view; JPEG, PNG, WebP
+  and HEIC; a damaged or empty file shows its name.
+- Videos on Linux with the packages in the README: H.264, HEVC, and a
+  generated 4K 10-bit portrait clip like an iPhone's play and have small
+  pictures. Without the packages: the name and "Cannot preview", no crash. A
+  page that is killed comes back.
+- 2,011 files: first pictures in about half a second; the small pictures after
+  a jump past 2,000 photos in about 3 seconds.
+
+- Read-backs and "Check now" read from the drive, not from memory (Linux; the
+  bytes are counted in a test).
+- An import killed at any moment leaves no empty file under a photo's name.
+
+## Do not hand out v0.1.0
+
+The draft release v0.1.0 on GitHub was built before all of this. Its old
+wording tells people their photos are safe to take off the iPhone, which can
+lose them. It is not published. Nobody should be given its installers.
 
 ## Not yet checked
+
+- Whether read-backs on macOS come from the drive (`F_NOCACHE`, untested), and
+  on Windows, where nothing is done about it. The app does not claim it there.
 
 - A real iPhone on a real Mac and a real Windows PC (see below).
 - The Mac and Windows installers (built by pushing a version tag).
 - Video thumbnails and HEIC display on Windows and macOS webviews.
+- Sound in videos: the test runs had no sound output.
+- Whether two folders share a drive on macOS and Windows: not built. The app
+  says it cannot tell. `src-tauri/src/disks.rs` says what to ask there.
+- What is only in iCloud: the app cannot see it, so it never says photos can
+  leave the iPhone.
 - A library of 100–200 GB: speed of the check and of scrolling.
+
+## Known gaps
+
+- Closing the library window during a check, or its page dying, loses the
+  progress and the Stop button; the check runs on. Press Check now again once
+  it has ended.
+- An import and a check started in the same instant can overlap. The check may
+  then name a file as missing that has just arrived; it cannot call a wrong
+  file right.
+- The test that an import's checksum is written for a file already on the disk
+  needs a real iPhone (`cargo test -- --ignored`).
 
 ## First run with the real iPhone
 
@@ -26,19 +65,34 @@
    count matches the phone and open a few photos and a video from the folder.
 3. Import everything. Note the time, and any files listed as not copied.
 4. Choose a second-copy folder on another disk, Update second copy, Check now.
-   Expect "safe in two places" and the file count to equal the import's.
-5. Unplug the drive, plug it back in, Check now again (this read is from the
-   disk for certain).
+   Expect the file count to equal the import's. On a Mac or Windows PC the
+   title adds that it cannot tell if both copies are on one drive.
+5. Unplug the drive, plug it back in, Check now again. On a Mac or Windows PC
+   only this read is from the drive for certain.
 6. Independent check: in a terminal, `shasum -a 256` (Mac) or
    `Get-FileHash` (Windows) on three files, compared with their rows in
    `photo-keeper-checksums.db`.
-7. Delete a handful of already-imported photos on the phone, plug in again,
-   and confirm the app does not offer or lose anything.
-8. Only then delete in bulk on the phone.
+
+Delete nothing from the iPhone in this test, whatever the app says.
 
 ## Next
 
+- Find photos whose originals are only in iCloud. Until then the iPhone keeps
+  everything.
+- The same-drive question on macOS.
 - Albums or favourites, if she asks.
+
+## Known advisories in dependencies
+
+- JavaScript, 5 (1 high, 1 moderate, 3 low): SvelteKit and its `cookie`,
+  which pnpm installs as an optional part of `runed` (through `bits-ui`). They
+  are about SvelteKit's web server. This app has none, and nothing of SvelteKit
+  is in the built window.
+- Rust, 1: `rsa` (RUSTSEC-2023-0071, a timing leak), which `idevice` uses to
+  pair with the iPhone. The fix is in `rsa` 0.10, which `idevice` does not take
+  yet. It **is** in the app; using it would take someone timing the pairing on
+  this computer or its cable. `chrono` is marked unmaintained, without a known
+  hole.
 
 ## Do the tests catch bugs?
 
@@ -51,19 +105,25 @@ cargo mutants -f src/keeper.rs
 cargo mutants -f src/phone.rs -F landed_whole
 ```
 
-Last run: 113 breaks of the checksum, check, second-copy and read-back code,
-104 caught, 3 would not compile, 6 not caught. Of `verdict()`, 17 hand-made
-breaks (each way of wrongly saying "safe"), 17 caught.
+Last run: 120 breaks of `keeper.rs`, 112 caught, 3 would not compile, 5 not
+caught. Of `verdict()`, 25 hand-made breaks, 24 caught; the other one changes
+nothing. `disks.rs` and `video.rs`: what is not caught is the Windows-only
+half, the wiring of `plays()` and `same_drive()` (checked in the running app),
+and exact limits.
 
-The 6 not caught, and why:
+That was before files were read from the drive, named by `land.rs` and matched
+whatever their letter case. Of those parts, what is not caught here needs
+another disk: one that folds case (a Mac's and a Windows PC's do, in CI; on
+Linux set `PHOTO_KEEPER_FOLDING` to a folder on one) or one that cannot refuse
+a taken name.
+
+The 5 of `keeper.rs`, and why:
 
 - The disk-full test in the second copy (2): nothing fills a disk in a test.
 - A second copy stopped in the middle of one file being reported as a failed
   file instead of "stopped" (1). Stopping between files is tested.
 - The byte count shown while one file is half read (2): corrected when the
   file ends, so only the progress bar would be off for a moment.
-- Same-disk detection on Windows (1): that code is not built on Linux. Check
-  it by hand on the PC.
 
 The first run caught 73 of 104. The 28 misses were closed with real tests:
 progress counts, a stopped check, an unreadable file, a second copy whose

@@ -1,16 +1,21 @@
 <script lang="ts">
     import { convertFileSrc } from "@tauri-apps/api/core"
-    import { cubicOut } from "svelte/easing"
+    import { BitsConfig, Dialog } from "bits-ui"
+    import { linear } from "svelte/easing"
     import { Tween, prefersReducedMotion } from "svelte/motion"
+    import { untrack } from "svelte"
+    import { SvelteMap } from "svelte/reactivity"
     import { fade, fly } from "svelte/transition"
     import LoaderCircle from "@lucide/svelte/icons/loader-circle"
     import ArrowDownToLine from "@lucide/svelte/icons/arrow-down-to-line"
     import ArrowRight from "@lucide/svelte/icons/arrow-right"
     import Check from "@lucide/svelte/icons/check"
     import ChevronDown from "@lucide/svelte/icons/chevron-down"
+    import CircleHelp from "@lucide/svelte/icons/circle-help"
     import FolderIcon from "@lucide/svelte/icons/folder"
     import FolderOpen from "@lucide/svelte/icons/folder-open"
     import ImageIcon from "@lucide/svelte/icons/image"
+    import { ICONS } from "../icons"
     import RotateCw from "@lucide/svelte/icons/rotate-cw"
     import SlidersHorizontal from "@lucide/svelte/icons/sliders-horizontal"
     import Smartphone from "@lucide/svelte/icons/smartphone"
@@ -18,27 +23,31 @@
     import Unplug from "@lucide/svelte/icons/unplug"
     import TriangleAlert from "@lucide/svelte/icons/triangle-alert"
     import HardDrive from "@lucide/svelte/icons/hard-drive"
-    import Button from "$lib/components/Button.svelte"
-    import { fitText } from "$lib/fit"
-    import Footer from "$lib/components/Footer.svelte"
-    import HelpLink from "$lib/components/HelpLink.svelte"
-    import Menu from "$lib/components/Menu.svelte"
-    import Options from "$lib/components/Options.svelte"
-    import Prompt from "$lib/components/Prompt.svelte"
-    import Reason from "$lib/components/Reason.svelte"
+    import Button from "./Button.svelte"
+    import { fitText } from "../fit"
+    import Footer from "./Footer.svelte"
+    import HelpLink from "./HelpLink.svelte"
+    import Menu from "./Menu.svelte"
+    import Options from "./Options.svelte"
+    import Prompt from "./Prompt.svelte"
+    import Reason from "./Reason.svelte"
     import {
+        ICLOUD,
+        SCAN,
         count,
         linux,
         mac,
+        type Badge,
         places,
         size,
         summary,
+        prints,
         tell,
         type Device,
         type Flow,
         type Folder,
         type Screen,
-    } from "$lib/flow"
+    } from "../flow"
 
     // The screen every run after the first opens on: where from, where to,
     // and one thing in the middle — how many are new, how far the copy is,
@@ -53,6 +62,20 @@
         /// `flow.folder`, known: this screen is only drawn with one.
         folder: Extract<Folder, { folder: "known" }>
     } = $props()
+
+    /// On every report, as a run that went well can still be wrong.
+    let copied = $state(false)
+
+    function copyDetails() {
+        if (flow.run?.run !== "finished") return
+        navigator.clipboard
+            .writeText(flow.run.details)
+            .then(() => {
+                copied = true
+                setTimeout(() => (copied = false), 2000)
+            })
+            .catch((e) => console.error("copy details", e))
+    }
 
     /// The phone the window is about, ready or not.
     const shown = $derived(
@@ -77,64 +100,50 @@
         listed: "iPhone",
     }
 
+    /// The folder pill's text, from whole to shortest. Made from the path
+    /// alone, a string, so a flow event with the same folder does not fit
+    /// the pill again.
+    const path = $derived(folder.path)
+    const names = $derived(places(path))
+
     const devices = $derived(
         flow.source.source === "listed" ? flow.source.devices : [],
     )
 
-    /// A picture is its phone and its path there: two phones each have an
-    /// IMG_0001, and the window must not take one for the other.
-    const of = (udid: string | undefined) => (path: string) =>
-        `${udid ?? ""}${path}`
-
-    /// The newest of what is to import, front first.
-    const newest = $derived(
-        flow.roll?.roll === "done"
-            ? flow.roll.new.newest.map(of(shown?.udid))
-            : [],
-    )
-
-    /// The photo that arrived last, while files are being copied or the
-    /// camera roll is being counted. Null otherwise: a report read again
-    /// under keeps the prints of its run.
-    const latest = $derived.by(() => {
-        const path =
-            flow.run?.run === "copying"
-                ? flow.run.latest
-                : view.screen === "counting" && flow.roll?.roll === "reading"
-                  ? flow.roll.latest
-                  : null
-        return path && shown ? of(shown.udid)(path) : null
-    })
+    const photos = $derived(prints(flow, view))
 
     /// Options is open. How the window looks, so it is this screen's to keep.
     let options = $state(false)
 
-    /// The button that opens Options. Closed with Esc or a click outside, the
-    /// popover takes the focus with it; it comes back here, not to the top.
-    let opener = $state<HTMLButtonElement>()
-    let wasOpen = false
-
-    $effect(() => {
-        const open = options
-        if (wasOpen && !open && opener?.isConnected) {
-            const lost = document.activeElement
-            if (!lost || lost === document.body || !lost.isConnected)
-                opener.focus()
-        }
-        wasOpen = open
-    })
-
     /// Start the import. Options close, so they do not come back by
-    /// themselves when the run is over.
+    /// themselves when the run is over. The prints start as the ones drawn.
     function start() {
         options = false
+        dealt = [...pictures]
+        // Kept for the prints carried over, which name a print without a
+        // thumbnail; the rest go.
+        for (const key of landed.keys())
+            if (!dealt.includes(key)) landed.delete(key)
+        oldest = 2
         tell("start_import")
     }
 
-    function shortcut(event: KeyboardEvent) {
-        // An open menu takes Esc first and marks it handled; it closes alone.
-        if (event.key === "Escape" && !event.defaultPrevented) options = false
+    /// The screen's main button can be pressed: Import, Continue, or Check
+    /// again on a report.
+    const main = $derived(
+        view.screen === "ready"
+            ? view.blocked
+                ? null
+                : start
+            : view.screen === "done" && view.next === "continue"
+              ? start
+              : (view.screen === "done" && view.next === "rescan") ||
+                  (view.screen === "prompt" && view.said.again)
+                ? () => tell("rescan")
+                : null,
+    )
 
+    function shortcut(event: KeyboardEvent) {
         // A pattern being typed has not been given to Rust yet, and ⌘⏎ would
         // start the import with the layout the field is about to replace.
         if (event.target instanceof HTMLInputElement) return
@@ -143,17 +152,9 @@
         if (!(mac ? event.metaKey : event.ctrlKey)) return
 
         // The screen's main button, when it shows one.
-        if (event.key === "Enter") {
-            if (
-                view.screen === "ready" ||
-                (view.screen === "done" && view.next === "continue")
-            ) {
-                event.preventDefault()
-                start()
-            } else if (view.screen === "done" && view.next === "rescan") {
-                event.preventDefault()
-                tell("rescan")
-            }
+        if (event.key === "Enter" && main) {
+            event.preventDefault()
+            main()
         }
 
         // The one thing you want the keyboard for while a copy runs.
@@ -178,29 +179,29 @@
     /// rest about two thirds of it (a deal takes 350 ms).
     const DEAL = 1000
 
-    const resting = $derived(view.screen === "ready")
-
-    $effect(() => {
-        if (resting) {
-            dealt = newest
-            oldest = 2
-        }
-    })
-
-    /// The prints' photos, by path and by place: front, left, right. A print
-    /// without one, or whose thumbnail will not load, is drawn as paper.
-    /// A screen the window dealt nothing on keeps what it shows to hand: a
-    /// report, the newest photos its run copied; otherwise, and when it copied
-    /// none, the newest photos the folder already has.
+    /// The prints' photos, by place: front, left, right. A print without
+    /// one, or whose thumbnail will not load, is drawn as paper. Counting,
+    /// the import and its report show what was dealt; any other screen, its
+    /// own.
     const pictures = $derived.by(() => {
-        if (resting) return newest
-        if (dealt.some(Boolean)) return dealt
-        if (flow.run?.run === "finished" && flow.run.newest.length)
-            return flow.run.newest.map(of(flow.run.udid))
-        return flow.roll?.roll === "done"
-            ? flow.roll.all.newest.map(of(shown?.udid))
-            : []
+        // Rust withholds the latest photo when Hidden is off or Only
+        // favorites is on. Earlier prints are just as uncertain.
+        if (view.screen === "counting" && !photos.latest) return []
+        const dealing = ["counting", "importing", "done"].includes(view.screen)
+        return dealing && dealt.some(Boolean)
+            ? dealt
+            : photos.still.map(({ key }) => key)
     })
+
+    /// What each print is and is called, for one with no photo of its own.
+    /// A photo dealt during an import is a photo, named by its path.
+    const printed = $derived(
+        new Map(photos.still.map((print) => [print.key, print])),
+    )
+
+    /// The same for the prints dealt during an import, kept while they are
+    /// in the fan.
+    const landed = new SvelteMap<string, (typeof photos.still)[number]>()
 
     /// Each picture's width over its height once it has loaded, or "broken"
     /// when the phone has no thumbnail for it. Missing while it is on its way.
@@ -208,21 +209,30 @@
     /// paper. Forgotten with the window.
     let seen = $state<Record<string, number | "broken">>({})
 
-    /// The phone the window was last about, and the last that was there.
-    let was: string | null = null
+    /// The phone the window is about, and the last that was there.
+    const udid = $derived(shown?.udid ?? null)
     let last: string | null = null
 
     // A phone that answers again may have the thumbnails that failed while
     // none did. Another phone's prints are not this one's to keep.
     $effect(() => {
-        const udid = shown?.udid ?? null
-        if (udid === was) return
-        was = udid
         if (udid === null) return
-
-        for (const key in seen) if (seen[key] === "broken") delete seen[key]
+        // Untracked, so a thumbnail measured does not run this again.
+        untrack(() => {
+            for (const key in seen) if (seen[key] === "broken") delete seen[key]
+        })
         if (last !== null && last !== udid) dealt = []
         last = udid
+    })
+
+    // A screen that shows the roll's own prints ends what a run or a count
+    // dealt: counting after Up to date starts from paper, not from the last
+    // run's photos.
+    $effect(() => {
+        if (current === "ready" || current === "current")
+            untrack(() => {
+                if (dealt.length) dealt = []
+            })
     })
 
     /// A print is waiting while its photo is on its way, or while the camera
@@ -298,20 +308,27 @@
         }
 
         dealt = next
+        for (const key of landed.keys())
+            if (!next.includes(key)) landed.delete(key)
     }
 
     /// A deal is on its way. The next tick waits for it rather than asking
     /// the phone for the same thumbnail twice, and prints land in order.
     let dealing = false
 
-    // `latest` is read inside the callback, so the timer is not restarted
-    // each time it changes; it is null while nothing is moving.
+    /// Something is landing or being found. A boolean, so the timer below
+    /// is not restarted each time the latest photo changes.
+    const moving = $derived(photos.latest !== null)
+
     $effect(() => {
+        if (!moving || still) return
         const timer = setInterval(() => {
-            const picture = latest
+            const print = photos.latest
+            const picture = print?.key
 
-            if (!picture || dealing || dealt.includes(picture)) return
+            if (!print || !picture || dealing || dealt.includes(picture)) return
 
+            landed.set(picture, print)
             dealing = true
             void measure(picture)
                 .then(() => deal(picture))
@@ -335,28 +352,48 @@
 
     const still = $derived(prefersReducedMotion.current)
 
-    // On the ready screen, the count and the size run to their new values when
-    // Options change them. Arriving on the screen shows them at once: a count
-    // from the last screen's number would mean nothing.
-    const files = new Tween(0, { easing: cubicOut })
-    const bytes = new Tween(0, { easing: cubicOut })
-    let wasReady = false
+    // While the camera roll is counted, the walk reports every hundred files.
+    // The number runs up to each report over the time the last one took, so
+    // it counts rather than jumps, and reaches it about when the next arrives.
+    const found = new Tween(0, { easing: linear })
+    let reported = { found: 0, at: 0 }
     $effect(() => {
-        if (view.screen !== "ready") {
-            wasReady = false
-            return
-        }
-        const duration = wasReady && !still ? 300 : 0
-        files.set(view.files, { duration })
-        bytes.set(view.bytes, { duration })
-        wasReady = true
+        if (view.screen !== "counting") return
+        const at = performance.now()
+        const counting = view.found > reported.found && !still
+        found.set(view.found, {
+            duration: counting ? Math.min(at - reported.at, 300) : 0,
+        })
+        reported = { found: view.found, at }
     })
 
-    /// The last run copied nothing, so its button starts it again rather than
-    /// going on.
-    const again = $derived(
-        flow.run?.run === "finished" && flow.run.imported === 0,
-    )
+    // The screen is laid out from the top of the stage and moved down by half
+    // of the room under it. Measured as soon as a new screen is drawn, so the
+    // view transition's picture of it is taken where it will stay; and again
+    // when the stage or the screen change size on their own (fonts, zoom).
+    // Placed before it may glide, so the window does not open with a slide.
+    let stage = $state(0)
+    let block = $state(0)
+    let placed = $state(false)
+
+    /// The screen's name: the centring is measured again when it changes,
+    /// and when the stage or the screen change size.
+    const current = $derived(view.screen)
+
+    function center(screen: HTMLElement) {
+        const frame = requestAnimationFrame(() => (placed = true))
+
+        $effect(() => {
+            void current
+            void stage
+            void block
+            const room = (screen.parentElement?.clientHeight ?? 0) - 28
+            const lift = Math.max(0, (room - screen.offsetHeight) / 2)
+            screen.style.transform = `translateY(${lift}px)`
+        })
+
+        return () => cancelAnimationFrame(frame)
+    }
 
     // Nothing about the route can change while files are moving along it.
     const busy = $derived(view.screen === "importing")
@@ -371,6 +408,9 @@
     const pill =
         "glass flex h-8 max-w-48 items-center gap-2 rounded-full px-3 font-medium"
 
+    /// The phone pill while it waits for a phone that will fill it in.
+    const dashed = "border-dashed! border-edge! bg-transparent! text-muted"
+
     /// The shortcuts, as a screen reader is told them, and as the tooltips
     /// show them.
     const enter = mac ? "Meta+Enter" : "Control+Enter"
@@ -378,12 +418,50 @@
     const shownEnter = mac ? "⌘⏎" : "Ctrl+Enter"
     const shownPeriod = mac ? "⌘." : "Ctrl+."
 
+    /// Each badge's mark and colour. A full disk is not a failure: its own
+    /// shape, not only another colour.
+    const BADGES: Record<
+        Badge,
+        {
+            icon: typeof Check
+            tone: string
+            size: number
+            stroke: number
+            fill?: string
+        }
+    > = {
+        done: { icon: Check, tone: "bg-ink text-canvas", size: 18, stroke: 3 },
+        stopped: {
+            icon: Pause,
+            tone: "bg-ink text-canvas",
+            size: 14,
+            stroke: 0,
+            fill: "currentColor",
+        },
+        unplugged: {
+            icon: Unplug,
+            tone: "bg-ink text-canvas",
+            size: 17,
+            stroke: 2.5,
+        },
+        full: {
+            icon: HardDrive,
+            tone: "bg-orange-9 text-white",
+            size: 17,
+            stroke: 2.5,
+        },
+        trouble: {
+            icon: TriangleAlert,
+            tone: "bg-tomato-9 text-white",
+            size: 17,
+            stroke: 2.5,
+        },
+    }
+
     const hero =
         "mt-3 text-6xl font-bold tracking-tight tabular-nums dark:[text-shadow:0_2px_18px_rgb(0_0_0/0.35)]"
 
     const heading = "mt-3 text-2xl font-semibold"
-
-    const id = $props.id()
 </script>
 
 {#snippet phone(name: string)}
@@ -421,7 +499,7 @@
         class="relative flex items-center justify-center gap-2 px-6 pt-3 {busy
             ? 'text-muted'
             : ''}"
-        inert={busy}
+        inert={options}
     >
         <!-- Dashed while it waits: it will fill in by itself. With a phone to
              choose other than the one shown, the pill is a menu of them. -->
@@ -438,9 +516,7 @@
                 }))}
                 onchoose={(udid) => tell("choose_device", { udid })}
                 label="iPhone to import from"
-                class="btn-glass {pill} {chosen
-                    ? ''
-                    : 'border-dashed! border-edge! bg-transparent! text-muted'}"
+                class="btn-glass {pill} {chosen ? '' : dashed}"
             >
                 {@render phone(chosen?.name ?? UNSEEN.listed)}
                 <ChevronDown
@@ -450,11 +526,7 @@
                 />
             </Menu>
         {:else}
-            <span
-                class="{pill} {chosen
-                    ? ''
-                    : 'border-dashed! border-edge! bg-transparent! text-muted'}"
-            >
+            <span class="{pill} {chosen ? '' : dashed}">
                 {@render phone(chosen?.name ?? UNSEEN[flow.source.source])}
             </span>
         {/if}
@@ -463,8 +535,10 @@
 
         <button
             type="button"
+            disabled={busy}
             onclick={() => tell("choose_destination")}
-            title={`${folder.path}\nChoose another folder`}
+            title={busy ? path : `${path}\nChoose another folder`}
+            aria-label={busy ? `Importing into ${path}` : undefined}
             class="btn-glass {pill}"
         >
             <FolderIcon
@@ -472,296 +546,382 @@
                 class="shrink-0 text-muted"
                 aria-hidden="true"
             />
-            <span class="truncate" {@attach fitText(places(folder.path))}
-            ></span>
+            <span class="truncate" {@attach fitText(names)}></span>
         </button>
     </div>
 
-    <!-- The art starts 72 px from the window's top on every screen, as on
-         Setup, so a new screen does not move it; only a screen too tall for
-         that takes room from above (28 px here: the pills take 44). 72 px
-         leaves room for the warning, which sits in the lower spacer, so
-         it does not move the rest. The prints slide between screens in a view
-         transition. -->
+    <!-- Each screen sits in the middle of the room below the pills. It is laid
+         out from the top, 28 px under the pills, and moved down by half of
+         the room left, so a new screen or a warning glides there rather than
+         jumps; with reduced motion it is placed at once. A screen too tall
+         for that takes room from the 28 px. The prints also slide between
+         screens in a view transition. -->
     <div
         data-stage
         tabindex="-1"
+        inert={options}
+        bind:clientHeight={stage}
         class="relative flex grow flex-col items-center px-8 text-center outline-none"
     >
         <div class="min-h-6 shrink-1 grow-0 basis-[28px]"></div>
-        <div class="flex w-full shrink-0 flex-col items-center">
-            {#if view.screen === "prompt"}
-                <Prompt said={view.said} />
-            {:else}
-                <!-- A few prints, fanned like a hand of cards: this is a photo
+        <div
+            {@attach center}
+            bind:clientHeight={block}
+            data-screen
+            class={[
+                "flex w-full shrink-0 flex-col items-center [view-transition-name:screen]",
+                placed &&
+                    "motion-safe:transition-transform motion-safe:duration-250 motion-safe:ease-out",
+            ]}
+        >
+            <div class="flex w-full shrink-0 flex-col items-center">
+                {#if view.screen === "prompt"}
+                    <Prompt said={view.said} />
+                {:else}
+                    <!-- A few prints, fanned like a hand of cards: this is a photo
                  tool before it is a number. Without a photo, a print is drawn
                  as paper, not as a grey box that passes for one. Keyed by
                  picture, so a print that stays slides to its new place, a new
                  one is dealt in from above, and one leaving fades. -->
-                <div
-                    class="relative h-[164px] w-[340px] [view-transition-name:prints]"
-                    aria-hidden="true"
-                    data-art
-                >
-                    <!-- Back to front, each keyed by its picture so it keeps its element
+                    <div
+                        class="relative h-[164px] w-[340px] [view-transition-name:prints]"
+                        aria-hidden="true"
+                        data-art
+                    >
+                        <!-- Back to front, each keyed by its picture so it keeps its element
      when it moves to another place in the fan. -->
-                    {#each FAN as card (pictures[card.index] ?? `paper-${card.index}`)}
-                        {@const url = pictures[card.index]}
-                        {@const size = fit(url, card.box)}
-                        <div
-                            in:fly={{ y: -28, duration: still ? 0 : 350 }}
-                            out:fade={{ duration: still ? 0 : 250 }}
-                            class="absolute bottom-3 left-1/2 rounded-lg border border-edge bg-canvas p-[5px]
+                        {#each FAN as card (pictures[card.index] ?? `paper-${card.index}`)}
+                            {@const url = pictures[card.index]}
+                            {@const size = fit(url, card.box)}
+                            <div
+                                in:fly={{ y: -28, duration: still ? 0 : 350 }}
+                                out:fade={{ duration: still ? 0 : 250 }}
+                                class="absolute bottom-3 left-1/2 rounded-lg border border-edge bg-canvas p-[5px]
                             transition-[width,height,transform] duration-300 ease-out motion-reduce:transition-none
                             {card.index === 0
-                                ? 'shadow-[0_14px_30px_-6px_rgb(0_0_0/0.28)] dark:shadow-[0_16px_34px_-6px_rgb(0_0_0/0.6)]'
-                                : 'shadow-[0_6px_16px_-4px_rgb(0_0_0/0.2)] dark:shadow-[0_8px_20px_-4px_rgb(0_0_0/0.5)]'}"
-                            style="width: {size.width +
-                                12}px; height: {size.height +
-                                12}px; transform-origin: 50% 160%; transform: translateX(-50%) translateX({shift(
-                                card,
-                                size.width,
-                            )}px) rotate({card.turn}deg)"
-                        >
-                            <!-- Paper first, the photo over it once it has loaded. Paper
+                                    ? 'shadow-[0_14px_30px_-6px_rgb(0_0_0/0.28)] dark:shadow-[0_16px_34px_-6px_rgb(0_0_0/0.6)]'
+                                    : 'shadow-[0_6px_16px_-4px_rgb(0_0_0/0.2)] dark:shadow-[0_8px_20px_-4px_rgb(0_0_0/0.5)]'}"
+                                style="width: {size.width +
+                                    12}px; height: {size.height +
+                                    12}px; transform-origin: 50% 160%; transform: translateX(-50%) translateX({shift(
+                                    card,
+                                    size.width,
+                                )}px) rotate({card.turn}deg)"
+                            >
+                                <!-- Paper first, the photo over it once it has loaded. Paper
                              shimmers while a photo is on its way, and names the file
                              when the phone has no thumbnail for it. -->
-                            <div
-                                class="grid h-full place-items-center overflow-hidden rounded border border-line
+                                <div
+                                    class="grid h-full place-items-center overflow-hidden rounded border border-line
                                 {waiting(url)
-                                    ? 'animate-shimmer bg-[linear-gradient(100deg,transparent_30%,var(--element)_50%,transparent_70%)] bg-[length:250%_100%] motion-reduce:animate-none'
-                                    : ''}"
-                            >
-                                {#if url && seen[url] === "broken"}
-                                    {@const name = url.split("/").pop() ?? ""}
-                                    {@const dot = name.lastIndexOf(".")}
-                                    <!-- Two lines at most, broken before the extension. -->
-                                    <span
-                                        class="line-clamp-2 max-w-full px-2 text-center font-mono text-[10px] text-muted"
-                                    >
-                                        {dot > 0
-                                            ? name.slice(0, dot)
-                                            : name}<wbr />{dot > 0
-                                            ? name.slice(dot)
-                                            : ""}
-                                    </span>
-                                {:else if card.index === 0 && !waiting(url)}
-                                    <ImageIcon
-                                        size={28}
-                                        strokeWidth={1.25}
-                                        class="text-faint"
-                                    />
-                                {/if}
-                            </div>
-                            {#if url && seen[url] !== "broken"}
-                                <img
-                                    src={thumb(url)}
-                                    alt=""
-                                    onload={(event) =>
-                                        shapeOf(
-                                            url,
-                                            event.currentTarget as HTMLImageElement,
-                                        )}
-                                    onerror={() => (seen[url] = "broken")}
-                                    class="absolute inset-[5px] h-[calc(100%-10px)] w-[calc(100%-10px)] rounded-sm object-cover transition-opacity duration-200
-                                    {seen[url] === undefined
-                                        ? 'opacity-0'
-                                        : 'opacity-100'}"
-                                />
-                            {/if}
-
-                            <!-- What happened, pinned to the front print's corner. -->
-                            {#if card.index === 0 && (view.screen === "current" || view.screen === "done")}
-                                <span
-                                    class="absolute -right-4 -bottom-4 grid size-10 place-items-center rounded-full border-3 border-canvas
-                                    {view.screen !== 'done'
-                                        ? 'bg-ink text-canvas'
-                                        : view.badge === 'trouble'
-                                          ? 'bg-tomato-9 text-white'
-                                          : view.badge === 'full'
-                                            ? 'bg-orange-9 text-white'
-                                            : 'bg-ink text-canvas'}"
+                                        ? 'animate-shimmer bg-[linear-gradient(100deg,transparent_30%,var(--element)_50%,transparent_70%)] bg-[length:250%_100%] motion-reduce:animate-none'
+                                        : ''}"
                                 >
-                                    {#if view.screen === "current" || view.badge === "done"}
-                                        <Check size={18} strokeWidth={3} />
-                                    {:else if view.badge === "stopped"}
-                                        <Pause
-                                            size={14}
-                                            strokeWidth={0}
-                                            fill="currentColor"
-                                        />
-                                    {:else if view.badge === "unplugged"}
-                                        <Unplug size={17} strokeWidth={2.5} />
-                                    {:else if view.badge === "full"}
-                                        <!-- A full disk, not a failure: its own shape, not only
-                                             another colour. -->
-                                        <HardDrive
-                                            size={17}
-                                            strokeWidth={2.5}
-                                        />
-                                    {:else}
-                                        <TriangleAlert
-                                            size={17}
-                                            strokeWidth={2.5}
+                                    {#if url && seen[url] === "broken"}
+                                        {@const print =
+                                            printed.get(url) ?? landed.get(url)}
+                                        {@const name =
+                                            print?.name ??
+                                            url.split("/").pop() ??
+                                            ""}
+                                        {@const dot = name.lastIndexOf(".")}
+                                        {@const Icon =
+                                            ICONS[print?.kind ?? "photos"]}
+                                        <!-- What it is, and its name in two lines at most,
+                                             broken before the extension. -->
+                                        <span
+                                            class="flex flex-col items-center gap-2"
+                                        >
+                                            <Icon
+                                                size={card.index === 0
+                                                    ? 28
+                                                    : 22}
+                                                strokeWidth={1.25}
+                                                class="text-faint"
+                                            />
+                                            <span
+                                                class="line-clamp-2 max-w-full px-2 text-center font-mono text-[10px] text-muted"
+                                            >
+                                                {dot > 0
+                                                    ? name.slice(0, dot)
+                                                    : name}<wbr />{dot > 0
+                                                    ? name.slice(dot)
+                                                    : ""}
+                                            </span>
+                                        </span>
+                                    {:else if card.index === 0 && !waiting(url)}
+                                        <ImageIcon
+                                            size={28}
+                                            strokeWidth={1.25}
+                                            class="text-faint"
                                         />
                                     {/if}
-                                </span>
-                            {/if}
-                        </div>
-                    {/each}
-                </div>
-                {#if view.screen === "ready"}
-                    <p class={hero}>{count(Math.round(files.current))}</p>
-                    <p class="mt-2 text-lg font-medium">
-                        {size(bytes.current)} to import
-                    </p>
-                    {#key view.details}
-                        <p
-                            class="mt-2 text-muted"
-                            in:fade={{ duration: still ? 0 : 200 }}
-                        >
-                            {view.details}
+                                </div>
+                                {#if url && seen[url] !== "broken"}
+                                    <img
+                                        src={thumb(url)}
+                                        alt=""
+                                        onload={(event) =>
+                                            shapeOf(
+                                                url,
+                                                event.currentTarget as HTMLImageElement,
+                                            )}
+                                        onerror={() => (seen[url] = "broken")}
+                                        class="absolute inset-[5px] h-[calc(100%-10px)] w-[calc(100%-10px)] rounded-sm object-cover transition-opacity duration-200 motion-reduce:transition-none
+                                    {seen[url] === undefined
+                                            ? 'opacity-0'
+                                            : 'opacity-100'}"
+                                    />
+                                {/if}
+
+                                <!-- What happened, pinned to the front print's corner. -->
+                                {#if card.index === 0 && (view.screen === "current" || view.screen === "done")}
+                                    {@const badge = BADGES[view.badge]}
+                                    <span
+                                        class="absolute -right-4 -bottom-4 grid size-10 place-items-center rounded-full border-3 border-canvas {badge.tone}"
+                                    >
+                                        <badge.icon
+                                            size={badge.size}
+                                            strokeWidth={badge.stroke}
+                                            fill={badge.fill}
+                                        />
+                                    </span>
+                                {/if}
+                            </div>
+                        {/each}
+                    </div>
+                    {#if view.screen === "ready"}
+                        <h1 class={hero}>
+                            {count(view.items)}
+                            <span class="sr-only">to import</span>
+                        </h1>
+                        <p class="mt-2 text-lg font-medium">
+                            {size(view.bytes)} to import
                         </p>
-                    {/key}
-
-                    <Button
-                        variant="main"
-                        size="large"
-                        onclick={start}
-                        title={`Import (${shownEnter})`}
-                        aria-keyshortcuts={enter}
-                        class="mt-6"
-                    >
-                        <ArrowDownToLine
-                            size={16}
-                            strokeWidth={2}
-                            aria-hidden="true"
-                        />
-                        Import {count(view.files)}
-                    </Button>
-                {:else if view.screen === "counting"}
-                    <p class="{hero} text-muted">{view.count}</p>
-                    <p class="mt-2 text-lg font-medium">
-                        photos and videos found
-                    </p>
-                    <!-- Where the button will be, so nothing jumps when it arrives. -->
-                    <div class="mt-6 h-11"></div>
-                {:else if view.screen === "importing"}
-                    <p class={hero}>{view.percent}%</p>
-                    <p class="mt-2 text-lg font-medium">{view.caption}</p>
-
-                    <div
-                        role="progressbar"
-                        aria-valuemin={0}
-                        aria-valuemax={100}
-                        aria-valuenow={view.percent}
-                        aria-valuetext="{view.percent}%, {view.caption}"
-                        class="mt-4 h-2 w-full overflow-hidden rounded-full bg-ink/12 forced-colors:border forced-colors:border-[CanvasText]"
-                    >
-                        <div
-                            class="h-full rounded-full bg-ink transition-[width] duration-300 motion-reduce:transition-none forced-colors:bg-[CanvasText]"
-                            style="width: {view.percent}%"
-                        ></div>
-                    </div>
-                    <div
-                        class="mt-2 flex w-full justify-between text-xs text-muted tabular-nums"
-                    >
-                        <span>{view.progress}</span>
-                        <span>{view.left}</span>
-                    </div>
-
-                    <Button
-                        variant="secondary"
-                        onclick={() => tell("cancel_import")}
-                        title={`Stop (${shownPeriod})`}
-                        aria-keyshortcuts={period}
-                        class="mt-6"
-                    >
-                        Stop
-                    </Button>
-                {:else if view.screen === "done"}
-                    <p class={heading}>{view.title}</p>
-                    <p class="mt-2 text-sm text-balance text-muted">
-                        {view.detail}
-                    </p>
-                    {#if view.reason}
-                        <Reason reason={view.reason} />
-                    {/if}
-                    {#if view.badge === "trouble"}
-                        <HelpLink page="troubleshooting"
-                            >Troubleshooting</HelpLink
-                        >
-                    {/if}
-                    <div class="mt-6 flex items-center gap-2">
-                        {#if view.next === "continue" || view.next === "later"}
-                            <Button
-                                variant="main"
-                                onclick={start}
-                                disabled={view.next === "later"}
-                                class="disabled:opacity-50"
-                                title={`${again ? "Import again" : "Import what is left"} (${shownEnter})`}
-                                aria-keyshortcuts={enter}
+                        {#key view.details}
+                            <p
+                                class="mt-2 text-muted"
+                                in:fade={{ duration: still ? 0 : 200 }}
                             >
-                                <ArrowDownToLine
-                                    size={14}
-                                    strokeWidth={2}
-                                    aria-hidden="true"
-                                />
-                                {again ? "Import" : "Continue"}
-                            </Button>
-                        {:else if view.next === "rescan"}
+                                {view.details}
+                            </p>
+                        {/key}
+
+                        <Button
+                            variant="main"
+                            size="large"
+                            onclick={start}
+                            disabled={view.blocked}
+                            title={`Import (${shownEnter})`}
+                            aria-keyshortcuts={enter}
+                            class="mt-6 disabled:opacity-50"
+                        >
+                            <ArrowDownToLine
+                                size={16}
+                                strokeWidth={2}
+                                aria-hidden="true"
+                            />
+                            Import {count(view.items)}
+                        </Button>
+                    {:else if view.screen === "counting"}
+                        <h1>
+                            <span class="{hero} block text-muted">
+                                {count(Math.round(found.current))}
+                            </span>
+                            <span class="mt-2 block text-lg font-medium">
+                                files found
+                            </span>
+                        </h1>
+                        <!-- Take the space of the Import button so nothing jumps. -->
+                        <p
+                            class="mt-6 flex h-11 items-center gap-2 text-sm text-muted"
+                        >
+                            <LoaderCircle
+                                size={14}
+                                strokeWidth={2.5}
+                                class="animate-spin motion-reduce:animate-none"
+                                aria-hidden="true"
+                            />
+                            {SCAN[view.phase]}
+                        </p>
+                    {:else if view.screen === "importing"}
+                        <h1 class={hero}>
+                            <span class="sr-only">Import progress</span>
+                            {view.percent}%
+                        </h1>
+                        <p class="mt-2 text-lg font-medium">{view.caption}</p>
+
+                        <div
+                            role="progressbar"
+                            aria-label="Import"
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            aria-valuenow={view.percent}
+                            aria-valuetext="{view.percent}%, {view.caption}"
+                            class="mt-4 h-2 w-full overflow-hidden rounded-full bg-ink/12 forced-colors:border forced-colors:border-[CanvasText]"
+                        >
+                            <div
+                                class="h-full rounded-full bg-ink transition-[width] duration-300 motion-reduce:transition-none forced-colors:bg-[CanvasText]"
+                                style="width: {view.percent}%"
+                            ></div>
+                        </div>
+                        <div
+                            class="mt-2 flex w-full justify-between text-xs text-muted tabular-nums"
+                        >
+                            <span>{view.progress}</span>
+                            <span>{view.left}</span>
+                        </div>
+
+                        <Button
+                            variant="secondary"
+                            data-action
+                            onclick={() => tell("cancel_import")}
+                            title={`Stop (${shownPeriod})`}
+                            aria-keyshortcuts={period}
+                            class="mt-6"
+                        >
+                            Stop
+                        </Button>
+                    {:else if view.screen === "done"}
+                        <h1 class={heading}>{view.title}</h1>
+                        <p
+                            class="mt-2 text-sm text-balance whitespace-pre-line text-muted"
+                        >
+                            {view.detail}
+                        </p>
+                        {#if view.reason}
+                            <Reason reason={view.reason} />
+                        {/if}
+                        {#if view.badge === "done"}
+                            {@render icloud()}
+                        {/if}
+                        <div class="flex gap-2">
+                            {#each view.links as link (link.label)}
+                                <HelpLink
+                                    page={link.page}
+                                    section={link.section}
+                                >
+                                    {link.label}
+                                </HelpLink>
+                            {/each}
+                            <HelpLink onclick={copyDetails}>
+                                {copied ? "Copied" : "Copy details"}
+                            </HelpLink>
+                        </div>
+                        <div class="mt-6 flex items-center gap-2">
+                            {#if view.next === "continue" || view.next === "later" || view.next === "counting"}
+                                <Button
+                                    variant="main"
+                                    onclick={start}
+                                    disabled={view.next !== "continue"}
+                                    class="disabled:opacity-50"
+                                    title={`${view.button === "Import" ? "Import again" : "Import what is left"} (${shownEnter})`}
+                                    aria-keyshortcuts={enter}
+                                >
+                                    {#if view.next === "counting"}
+                                        <!-- The button waits on the read, so it
+                                             turns while the phone is read. -->
+                                        <LoaderCircle
+                                            size={14}
+                                            strokeWidth={2}
+                                            class="animate-spin motion-reduce:animate-none"
+                                            aria-hidden="true"
+                                        />
+                                    {:else}
+                                        <ArrowDownToLine
+                                            size={14}
+                                            strokeWidth={2}
+                                            aria-hidden="true"
+                                        />
+                                    {/if}
+                                    {view.button}
+                                </Button>
+                            {:else if view.next === "rescan"}
+                                <Button
+                                    variant="main"
+                                    onclick={() => tell("rescan")}
+                                    title={`Check the camera roll again (${shownEnter})`}
+                                    aria-keyshortcuts={enter}
+                                >
+                                    <RotateCw size={14} aria-hidden="true" />
+                                    Check again
+                                </Button>
+                            {/if}
+                            {@render reveal()}
+                        </div>
+                    {:else}
+                        <h1 class={heading}>Up to date</h1>
+                        <p
+                            class="mt-2 text-sm text-balance whitespace-pre-line text-muted"
+                        >
+                            {view.detail}
+                        </p>
+                        <div class="mt-6 flex items-center gap-2">
                             <Button
-                                variant="main"
+                                variant="secondary"
+                                data-action
+                                disabled={view.blocked}
                                 onclick={() => tell("rescan")}
-                                title={`Check the camera roll again (${shownEnter})`}
-                                aria-keyshortcuts={enter}
                             >
                                 <RotateCw size={14} aria-hidden="true" />
                                 Check again
                             </Button>
-                        {/if}
-                        {@render reveal()}
-                    </div>
-                {:else}
-                    <p class={heading}>Up to date</p>
-                    <p class="mt-2 text-sm text-muted">
-                        {view.detail}
-                    </p>
-                    <div class="mt-6 flex items-center gap-2">
-                        <Button
-                            variant="secondary"
-                            onclick={() => tell("rescan")}
-                        >
-                            <RotateCw size={14} aria-hidden="true" />
-                            Check again
-                        </Button>
-                        {@render reveal()}
-                    </div>
+                            {@render reveal()}
+                        </div>
+                        {@render icloud()}
+                    {/if}
                 {/if}
-            {/if}
-        </div>
-        <div class="flex w-full flex-1 flex-col items-center">
-            {#if view.screen === "ready" && view.warning}
-                <!-- Said, not refused: it is their disk and their decision. -->
-                <!-- The icon sits in the text, so balanced lines centre with it. -->
-                <p
-                    class="my-4 text-sm text-balance {view.warning.tone ===
-                    'short'
-                        ? 'font-medium text-orange-11'
-                        : 'text-muted'}"
-                >
-                    {#if view.warning.tone === "short"}
-                        <HardDrive
-                            size={16}
-                            class="mr-1 inline align-[-3px]"
-                            aria-hidden="true"
-                        />
-                    {/if}{view.warning.text}
-                </p>
-            {/if}
+            </div>
+            <div class="flex w-full flex-col items-center">
+                {#if view.screen === "ready" && view.warning}
+                    <!-- Said, not refused: it is their disk and their decision. -->
+                    <!-- The icon sits in the text, so balanced lines centre with it. -->
+                    <p
+                        class="my-4 text-sm text-balance {view.warning.tone ===
+                        'space'
+                            ? 'font-medium text-orange-11'
+                            : 'text-muted'}"
+                    >
+                        {#if view.warning.tone === "space"}
+                            <HardDrive
+                                size={16}
+                                class="mr-1 inline align-[-3px]"
+                                aria-hidden="true"
+                            />
+                        {/if}{view.warning.text}
+                        {#if view.warning.again}
+                            <button
+                                type="button"
+                                onclick={() => tell("rescan")}
+                                class="rounded px-1 underline decoration-faint underline-offset-2 transition-colors hover:text-ink hover:decoration-current"
+                            >
+                                Check again
+                            </button>
+                        {/if}
+                    </p>
+                {/if}
+            </div>
         </div>
     </div>
 </div>
+
+{#snippet icloud()}
+    <button
+        type="button"
+        onclick={() =>
+            tell("show_help", { page: "troubleshooting", section: "icloud" })}
+        title="How to get iCloud originals"
+        class="rounded px-1 text-xs text-muted underline-offset-2 transition-colors hover:text-ink hover:underline {view.screen ===
+        'current'
+            ? 'mt-4 flex min-h-6 items-center gap-1'
+            : 'mt-2 underline decoration-faint hover:decoration-current'}"
+    >
+        {ICLOUD}
+        {#if view.screen === "current"}
+            <CircleHelp size={12} aria-hidden="true" />
+        {/if}
+    </button>
+{/snippet}
 
 <!-- The folder in the system's file browser: on every report and on Up to
      date. -->
@@ -780,67 +940,92 @@
 
 <!-- pl-7 matches the help button and its gap on the right, so a centred
      sentence centres on the window. -->
-<Footer variant="status">
-    {#if view.screen === "importing"}
-        <span class="grow pl-7 text-center"> Stop keeps what is copied. </span>
-    {:else if view.screen === "done"}
-        <span
-            class="flex grow items-center justify-center gap-2 pl-7 text-center"
-        >
-            {#if view.reading}
-                <!-- The prompts' spinner: the phone is being read. -->
-                <LoaderCircle
+<Dialog.Root bind:open={options}>
+    <Footer updates={flow.updates}>
+        {#if view.screen === "importing"}
+            <span class="grow pl-7 text-center">
+                Stop keeps what is copied.
+            </span>
+        {:else if view.screen === "done"}
+            <span
+                class="flex grow items-center justify-center gap-2 pl-7 text-center"
+            >
+                {#if view.next === "reading"}
+                    <!-- The prompts' spinner: the phone is being read. Continue
+                     turns in its place when the report has one. -->
+                    <LoaderCircle
+                        size={12}
+                        strokeWidth={2.5}
+                        class="shrink-0 animate-spin text-ink motion-reduce:animate-none"
+                        aria-hidden="true"
+                    />
+                {/if}
+                <span>
+                    {view.after}
+                    {#if view.other}
+                        {@const other = view.other}
+                        <!-- Picking it in the phone pill does the same: the report
+                         gives way, and its phone's files wait in the folder. -->
+                        <button
+                            type="button"
+                            onclick={() =>
+                                tell("choose_device", { udid: other.udid })}
+                            class="rounded underline decoration-faint underline-offset-2 transition-colors hover:text-ink hover:decoration-current"
+                        >
+                            use {other.name}
+                        </button>.
+                    {/if}
+                </span>
+            </span>
+        {:else}
+            <Dialog.Trigger
+                class="-ml-2 flex h-6 items-center gap-2 rounded-md px-2 font-medium text-ink transition-colors hover:bg-element active:bg-fill"
+            >
+                <SlidersHorizontal size={14} aria-hidden="true" />
+                Options
+                <ChevronDown
                     size={12}
-                    strokeWidth={2.5}
-                    class="shrink-0 animate-spin text-ink motion-reduce:animate-none"
                     aria-hidden="true"
+                    class={options ? "rotate-180" : ""}
                 />
-            {/if}
-            {view.after}
-        </span>
-    {:else}
-        <button
-            bind:this={opener}
-            type="button"
-            onclick={() => (options = !options)}
-            aria-expanded={options}
-            aria-controls="{id}-options"
-            class="-ml-2 flex h-6 items-center gap-2 rounded-md px-2 font-medium text-ink transition-colors hover:bg-element active:bg-fill"
-        >
-            <SlidersHorizontal size={14} aria-hidden="true" />
-            Options
-            <ChevronDown
-                size={12}
-                aria-hidden="true"
-                class={options ? "rotate-180" : ""}
-            />
-        </button>
-        <span class="grow truncate text-right"
-            >{summary(flow.range, folder.takes)}</span
-        >
-    {/if}
-</Footer>
+            </Dialog.Trigger>
+            <span class="grow truncate text-right">
+                {summary(flow.range, folder.takes, flow.favoritesOnly)}
+            </span>
+        {/if}
+    </Footer>
 
-<!-- Options float over the window rather than growing it, and close on a
-     click outside or Esc. The window keeps its size. After the footer, so Tab
-     goes from the Options button into them. -->
-{#if options}
-    <button
-        type="button"
-        aria-label="Close options"
-        tabindex="-1"
-        onclick={() => (options = false)}
-        transition:fade={{ duration: still ? 0 : 150 }}
-        class="fixed inset-0 z-40 cursor-default bg-canvas/70"
-    ></button>
-    <!-- 8 px above the footer (h-12), and 12 px below the window top at most. -->
-    <div
-        role="dialog"
-        id="{id}-options"
-        aria-label="Options"
-        transition:fly={{ y: 8, duration: still ? 0 : 150 }}
-        class="fixed right-3 bottom-14 left-3 z-50 max-h-[calc(100vh-var(--spacing)*17)] overflow-y-auto rounded-xl border border-line bg-canvas shadow-xl"
-    >
-        <Options {folder} range={flow.range} />
-    </div>
-{/if}
+    <!-- The dialog keeps Tab inside Options even when a menu opens above it.
+     Its named layers stay above the screen during a view transition. -->
+    <Dialog.Portal>
+        <Dialog.Overlay
+            class="fixed inset-0 z-40 bg-canvas/70 transition-opacity duration-150 [view-transition-name:options-backdrop] data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none"
+        />
+        <!-- 8 px above the footer (h-12), and 12 px below the window top at most. -->
+        <Dialog.Content
+            class="fixed right-3 bottom-14 left-3 z-50 rounded-xl border border-line bg-canvas text-sm shadow-xl transition-[opacity,translate] duration-150 ease-out [view-transition-name:options] data-ending-style:translate-y-2 data-ending-style:opacity-0 data-starting-style:translate-y-2 data-starting-style:opacity-0 motion-reduce:transition-none"
+        >
+            <Dialog.Title class="sr-only">Options</Dialog.Title>
+            <!-- The menus belong inside the dialog for screen readers, but
+                 outside its scrolling area so they can open above the panel. -->
+            <div
+                class="max-h-[calc(100vh-var(--spacing)*17)] overflow-y-auto rounded-[inherit]"
+            >
+                <BitsConfig defaultPortalTo="[role=dialog]">
+                    <Options
+                        {folder}
+                        range={flow.range}
+                        favoritesOnly={flow.favoritesOnly}
+                        presets={flow.presets}
+                        roll={flow.roll?.roll === "done" ? flow.roll : null}
+                    />
+                </BitsConfig>
+                <Dialog.Close
+                    class="sr-only focus:not-sr-only focus:block focus:w-full focus:p-2 focus:-outline-offset-2!"
+                >
+                    Close options
+                </Dialog.Close>
+            </div>
+        </Dialog.Content>
+    </Dialog.Portal>
+</Dialog.Root>
