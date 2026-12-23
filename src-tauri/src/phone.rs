@@ -313,10 +313,11 @@ fn gone(known: &HashMap<String, Known>, here: &HashSet<String>, missed: usize) -
         .count()
 }
 
-/// How many photos and videos in Recently Deleted are on the phone, and so
-/// held back from the import. Photos has one row for each, as it counts them:
-/// a Live Photo's clip has none. Files outside /DCIM are not looked for when
-/// Photos has deleted them, so those are on the phone by its word.
+/// How many photos and videos in Recently Deleted the import leaves out, also
+/// those imported before they were deleted: one for each item Photos' record
+/// says is there. A Live Photo is one, and a burst frame nobody picked is
+/// none. One in /DCIM counts only when its file is on the phone. The others
+/// are not looked for, so they count by the record's word.
 fn deleted(known: &HashMap<String, Known>, here: &HashSet<String>) -> usize {
     known
         .iter()
@@ -3452,10 +3453,10 @@ mod tests {
         assert_eq!(gone(&known, &here, 1), 2);
     }
 
-    /// What is in Recently Deleted stays on the phone, and is counted as
-    /// Photos counts it, so the window can say why so much was left.
+    /// What is in Recently Deleted stays on the phone, and is counted
+    /// once for each item, so the window can say why so much was left.
     #[test]
-    fn recently_deleted_is_counted_as_photos_counts_it() {
+    fn recently_deleted_is_counted_once_for_each_item() {
         let dir =
             std::env::temp_dir().join(format!("rollport-deleted-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);

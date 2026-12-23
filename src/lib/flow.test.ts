@@ -1186,7 +1186,7 @@ describe("photos left in Recently Deleted and the Hidden album", () => {
     }
 
     test("the number is said before, after and without an import", () => {
-        const words = /^Not copied: 1,?250 in Recently Deleted\.$/
+        const words = /^Left out: 1,?250 in Recently Deleted\.$/
         assert.match(said(flow({ roll: held(1250) })) ?? "", words)
         assert.match(said(flow({ roll: held(1250, 0, 3) })) ?? "", words)
         assert.match(
@@ -1195,7 +1195,7 @@ describe("photos left in Recently Deleted and the Hidden album", () => {
         )
         assert.equal(
             said(flow({ roll: held(1) })),
-            "Not copied: 1 in Recently Deleted.",
+            "Left out: 1 in Recently Deleted.",
         )
     })
 
@@ -1215,14 +1215,14 @@ describe("photos left in Recently Deleted and the Hidden album", () => {
         const run = finished({ deleted: 9, hidden: 2 })
         assert.equal(
             said(flow({ run, source: missing, roll: null })),
-            "Not copied: 9 in Recently Deleted, 2 hidden.",
+            "Left out: 9 in Recently Deleted, 2 hidden.",
         )
     })
 
     test("hidden photos are said only while the folder leaves them", () => {
         assert.equal(
             said(flow({ roll: held(0, 12, 3) })),
-            "Not copied: 12 hidden.",
+            "Left out: 12 hidden.",
         )
         const takes = [...folder().takes, "hidden" as const]
         assert.equal(

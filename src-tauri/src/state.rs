@@ -1239,7 +1239,8 @@ pub enum RollView {
         /// any date and kind; none when they could not be counted.
         away: Option<usize>,
         /// Photos and videos on the phone that are in Recently Deleted, of
-        /// any date and kind: never imported. None when Photos was not read.
+        /// any date and kind, imported before or not. None when Photos was not
+        /// read.
         deleted: Option<usize>,
         /// New files of each kind in the range, whatever the folder takes:
         /// what each choice under Media types would add. Edits are counted
@@ -2986,6 +2987,22 @@ mod tests {
         assert!(report.range == everything);
         assert_eq!(report.away, Some(4120));
         assert_eq!((report.deleted, report.hidden), (Some(3), 1));
+    }
+
+    /// A folder that takes the Hidden album leaves none of it, so its report
+    /// says none was left.
+    #[test]
+    fn a_report_of_a_folder_that_takes_hidden_leaves_none() {
+        let mut state = state(vec![phone("a")]);
+        open(&mut state, takes_hidden());
+        let at = ticket(&state);
+        state.roll_read(at, Ok(walked(roll_with_a_hidden_photo())));
+        assert!(state.start_import().is_some());
+        state.copied(finished(), "", Path::new("/tmp/x"), Ok(takes_hidden()));
+        let Some(Run::Finished(report)) = &state.run else {
+            panic!("no report");
+        };
+        assert_eq!(report.hidden, 0);
     }
 
     /// The range goes by the day a photo was taken, as its name does, and never

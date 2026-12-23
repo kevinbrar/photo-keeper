@@ -58,7 +58,8 @@ export type Roll =
           /// of any date and kind; null when they could not be counted.
           away: number | null
           /// Photos and videos on the phone that are in Recently Deleted, of
-          /// any date and kind: never imported. Null when Photos was not read.
+          /// any date and kind, imported before or not. Null when Photos was not
+          /// read.
           deleted: number | null
           /// New files of each kind in the range, whatever the folder takes.
           /// Edits are counted with their photo.
@@ -524,7 +525,7 @@ export function heldWords(deleted: number | null, hidden: number) {
         deleted ? `${count(deleted)} in Recently Deleted` : null,
         hidden ? `${count(hidden)} hidden` : null,
     ].filter(Boolean)
-    return held.length > 0 ? `Not copied: ${held.join(", ")}.` : null
+    return held.length > 0 ? `Left out: ${held.join(", ")}.` : null
 }
 
 /// Up to date compares the selection with the folder's history. A file
