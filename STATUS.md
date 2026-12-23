@@ -9,8 +9,8 @@
 - The second copy can take over as the library: once it holds every photo,
   "Update second copy" adds what the library has imported to the second
   copy's `rollport-library.db` (11 Rust tests).
-- What the check says, and that no words anywhere in the window or the README
-  invite deleting from the iPhone (`verdict*.test.ts`, `words.test.ts`).
+- What the check says, and that nothing in the window, in Rust or in the README
+  invites deleting from the iPhone (`verdict*.test.ts`, `words.test.ts`).
 - Two folders on one physical drive are noticed on Linux: partitions,
   encryption, LVM, RAID, btrfs, disk images (`src-tauri/src/disks/`).
 - Library window: photos by month, year jump, full-size view; JPEG, PNG, WebP
@@ -22,7 +22,20 @@
 - 2,011 files: first pictures in about half a second; the small pictures after
   a jump past 2,000 photos in about 3 seconds.
 
+- Read-backs and "Check now" read from the drive, not from memory (Linux; the
+  bytes are counted in a test).
+- An import killed at any moment leaves no empty file under a photo's name.
+
+## Do not hand out v0.1.0
+
+The draft release v0.1.0 on GitHub was built before all of this. Its old
+wording tells people their photos are safe to take off the iPhone, which can
+lose them. It is not published. Nobody should be given its installers.
+
 ## Not yet checked
+
+- Whether read-backs on macOS come from the drive (`F_NOCACHE`, untested), and
+  on Windows, where nothing is done about it. The app does not claim it there.
 
 - A real iPhone on a real Mac and a real Windows PC (see below).
 - The Mac and Windows installers (built by pushing a version tag).
@@ -52,10 +65,10 @@
    count matches the phone and open a few photos and a video from the folder.
 3. Import everything. Note the time, and any files listed as not copied.
 4. Choose a second-copy folder on another disk, Update second copy, Check now.
-   Expect "copied, both copies match" and the file count to equal the
-   import's.
-5. Unplug the drive, plug it back in, Check now again (this read is from the
-   disk for certain).
+   Expect the file count to equal the import's. On a Mac or Windows PC the
+   title adds that it cannot tell if both copies are on one drive.
+5. Unplug the drive, plug it back in, Check now again. On a Mac or Windows PC
+   only this read is from the drive for certain.
 6. Independent check: in a terminal, `shasum -a 256` (Mac) or
    `Get-FileHash` (Windows) on three files, compared with their rows in
    `photo-keeper-checksums.db`.
@@ -97,6 +110,12 @@ caught. Of `verdict()`, 25 hand-made breaks, 24 caught; the other one changes
 nothing. `disks.rs` and `video.rs`: what is not caught is the Windows-only
 half, the wiring of `plays()` and `same_drive()` (checked in the running app),
 and exact limits.
+
+That was before files were read from the drive, named by `land.rs` and matched
+whatever their letter case. Of those parts, what is not caught here needs
+another disk: one that folds case (a Mac's and a Windows PC's do, in CI; on
+Linux set `PHOTO_KEEPER_FOLDING` to a folder on one) or one that cannot refuse
+a taken name.
 
 The 5 of `keeper.rs`, and why:
 

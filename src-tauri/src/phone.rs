@@ -30,6 +30,7 @@ use tokio_stream::StreamExt;
 
 use crate::{
     Context, follow, keeper,
+    land::land,
     library::{Library, room},
     said,
     state::{
@@ -1239,22 +1240,22 @@ impl Job {
         self.cancel.load(Ordering::Relaxed)
     }
 
-    /// A name for this file that nothing else has taken, as `claim` finds
+    /// Give the whole file a name that nothing else has taken, as `claim` finds
     /// one, with the suffix of the other files of its photo. The first of
     /// them to get a name takes the first suffix free for them all.
-    fn claim(&self, file: &Media, target: PathBuf) -> Result<PathBuf, Failed> {
+    fn claim(&self, whole: &Path, file: &Media, target: PathBuf) -> Result<PathBuf, Failed> {
         let mut photos = self.photos.lock().unwrap_or_else(|e| e.into_inner());
         let Some(photo) = photos.get_mut(&file.owner()) else {
             drop(photos);
-            return claim(target);
+            return claim(whole, target);
         };
 
         if let Some(n) = photo.suffix {
             // Something outside this run took it since: the file lands apart
             // from its pair rather than not at all.
-            return match take(suffixed(&target, n))? {
+            return match take(whole, suffixed(&target, n))? {
                 Some(name) => Ok(name),
-                None => claim(target),
+                None => claim(whole, target),
             };
         }
 
@@ -1275,7 +1276,7 @@ impl Job {
                 let name = suffixed(name, n);
                 !name.exists() || may_hold(&name, other)
             });
-            if free && let Some(name) = take(suffixed(&target, n))? {
+            if free && let Some(name) = take(whole, suffixed(&target, n))? {
                 photo.suffix = Some(n);
                 return Ok(name);
             }
@@ -1888,7 +1889,7 @@ pub async fn copy(afc: &mut AfcClient, file: &Media, job: &Job) -> Result<Copied
     for held in [&target, &named_before] {
         if let Some(sha256) = holds(afc, held, file, job).await? {
             return Ok(Copied::Already(Proof {
-                path: keeper::relative(destination, held).unwrap_or_default(),
+                path: written_as(destination, held),
                 sha256,
             }));
         }
@@ -2010,33 +2011,27 @@ pub async fn copy(afc: &mut AfcClient, file: &Media, job: &Job) -> Result<Copied
     }
 
     // Only a whole file gets the real name.
-    // What the disk gives back is what the phone sent, before the file gets
+    // What the drive gives back is what the phone sent, before the file gets
     // its name: a photo is called imported only once this has held.
     landed_whole(&partial, &sha256).await?;
 
-    let target = job.claim(file, target)?;
-
-    // A rename refused for a moment, as Windows does while a scanner has the
-    // file open, is tried again here, so the file is not fetched again; one
+    // A name refused for a moment, as Windows does while a scanner has the
+    // file open, is asked for again here, so the file is not fetched again; one
     // still refused is this file's failure.
-    let mut renamed = fs::rename(&partial, &target);
+    let mut named = job.claim(&partial, file, target.clone());
     for _ in 0..3 {
-        if renamed.is_ok() {
+        if !matches!(named, Err(Failed::File(_))) {
             break;
         }
         tokio::time::sleep(BACKOFF).await;
-        renamed = fs::rename(&partial, &target);
+        named = job.claim(&partial, file, target.clone());
     }
-    if let Err(e) = renamed {
-        // The name was reserved for a file that never made it.
-        let _ = fs::remove_file(&target);
-        return Err(Failed::File(format!("cannot rename the file: {e}")));
-    }
+    let target = named?;
 
     clean.0 = None;
 
     let proof = Proof {
-        path: keeper::relative(destination, &target).unwrap_or_default(),
+        path: written_as(destination, &target),
         sha256,
     };
 
@@ -2047,7 +2042,14 @@ pub async fn copy(afc: &mut AfcClient, file: &Media, job: &Job) -> Result<Copied
     }
 }
 
-/// Read a file just written back from the disk and compare it with the
+/// A file's place in the folder, for its checksum, as the disk spells it.
+fn written_as(destination: &Path, file: &Path) -> String {
+    keeper::relative(destination, file)
+        .map(|path| keeper::spelled(destination, &path))
+        .unwrap_or_default()
+}
+
+/// Read a file just written back (`keeper::hash_file`) and compare it with the
 /// checksum of what the phone sent. A difference is this file's failure, and
 /// worth another go.
 pub async fn landed_whole(file: &Path, sha256: &str) -> Result<(), Failed> {
@@ -2219,10 +2221,11 @@ impl Drop for Claim<'_> {
     }
 }
 
-/// A name nothing else has taken, suffixed _1, _2 and so on.
-pub fn claim(target: PathBuf) -> Result<PathBuf, Failed> {
+/// Give the whole file a name nothing else has taken, suffixed _1, _2 and so
+/// on.
+fn claim(whole: &Path, target: PathBuf) -> Result<PathBuf, Failed> {
     for n in 0.. {
-        if let Some(name) = take(suffixed(&target, n))? {
+        if let Some(name) = take(whole, suffixed(&target, n))? {
             return Ok(name);
         }
     }
@@ -2230,19 +2233,20 @@ pub fn claim(target: PathBuf) -> Result<PathBuf, Failed> {
     unreachable!()
 }
 
-/// The name, or None when something else has it. Taken by making the file,
-/// not by finding the name free: two workers asking the same question a
-/// moment apart both hear yes, and the second one lands on the first one's
-/// photo. Creating it is the question and the answer in one step.
-fn take(name: PathBuf) -> Result<Option<PathBuf>, Failed> {
-    match fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&name)
-    {
-        Ok(_) => Ok(Some(name)),
+/// The name, now the file's, or None when something else has it. Taken by
+/// naming the file, not by finding the name free: two workers asking the same
+/// question a moment apart both hear yes, and the second one lands on the
+/// first one's photo. Nor by making an empty file there to fill: a run killed
+/// at that moment leaves a photo's name with no photo.
+fn take(whole: &Path, name: PathBuf) -> Result<Option<PathBuf>, Failed> {
+    match land(whole, &name) {
+        Ok(()) => Ok(Some(name)),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
-        Err(e) => Err(e).on_disk("cannot write the file"),
+        // Not the folder's doing, if a scanner has the file open.
+        Err(e) if cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied => {
+            Err(Failed::File(format!("cannot name the file: {e}")))
+        }
+        Err(e) => Err(e).on_disk("cannot name the file"),
     }
 }
 
@@ -2806,6 +2810,13 @@ mod tests {
         chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S").unwrap()
     }
 
+    /// A file that arrived whole, in the folder for temporary files.
+    fn whole() -> PathBuf {
+        let (path, mut file) = new_scratch(&std::env::temp_dir()).unwrap();
+        std::io::Write::write_all(&mut file, b"a photo").unwrap();
+        path
+    }
+
     /// Two workers, one rendered name, no filesystem to look at by hand.
     #[test]
     fn one_name_cannot_be_claimed_twice() {
@@ -2815,9 +2826,15 @@ mod tests {
 
         let wanted = dir.join("IMG_0001.HEIC");
 
-        assert_eq!(claim(wanted.clone()).unwrap(), wanted);
-        assert_eq!(claim(wanted.clone()).unwrap(), dir.join("IMG_0001_1.HEIC"));
-        assert_eq!(claim(wanted).unwrap(), dir.join("IMG_0001_2.HEIC"));
+        assert_eq!(claim(&whole(), wanted.clone()).unwrap(), wanted);
+        assert_eq!(
+            claim(&whole(), wanted.clone()).unwrap(),
+            dir.join("IMG_0001_1.HEIC")
+        );
+        assert_eq!(
+            claim(&whole(), wanted).unwrap(),
+            dir.join("IMG_0001_2.HEIC")
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -2831,8 +2848,8 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
 
         for (wanted, second) in [("IMG", "IMG_1"), ("a.b.HEIC", "a.b_1.HEIC")] {
-            claim(dir.join(wanted)).unwrap();
-            assert_eq!(claim(dir.join(wanted)).unwrap(), dir.join(second));
+            claim(&whole(), dir.join(wanted)).unwrap();
+            assert_eq!(claim(&whole(), dir.join(wanted)).unwrap(), dir.join(second));
         }
 
         let _ = fs::remove_dir_all(&dir);
@@ -2845,7 +2862,7 @@ mod tests {
     fn a_live_photo_keeps_one_name_when_one_is_taken() {
         let dir = std::env::temp_dir().join(format!("rollport-pair-{}", std::process::id()));
         let named = |job: &Job, file: &Media| {
-            let name = job.claim(file, dir.join(&file.name)).unwrap();
+            let name = job.claim(&whole(), file, dir.join(&file.name)).unwrap();
             name.file_name().unwrap().to_string_lossy().into_owned()
         };
         let pair = |folder: &str| {
@@ -3310,7 +3327,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
 
         let long = dir.join(format!("{}.jpg", "x".repeat(300)));
-        let claimed = claim(long);
+        let claimed = claim(&whole(), long);
         let _ = fs::remove_dir_all(&dir);
 
         assert!(matches!(claimed, Err(Failed::Name)), "{claimed:?}");
@@ -3331,8 +3348,8 @@ mod tests {
             &name,
             when("2026-09-02 15:04:11"),
         ));
-        let first = claim(target.clone());
-        let second = claim(target);
+        let first = claim(&whole(), target.clone());
+        let second = claim(&whole(), target);
         let _ = fs::remove_dir_all(&dir);
 
         assert!(first.is_ok(), "{first:?}");
@@ -4009,4 +4026,9 @@ mod tests {
         assert!(next_is(&mut matching, &mut buffer, b"").await);
         assert!(!next_is(&mut b"more".as_slice(), &mut buffer, b"").await);
     }
+}
+
+#[cfg(test)]
+mod copying {
+    include!("phone/copying.rs");
 }

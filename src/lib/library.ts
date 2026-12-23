@@ -17,6 +17,9 @@ export type Places = {
     /// Both on one physical drive; null when that cannot be told.
     sameDisk: boolean | null
     importing: boolean
+    /// "Check now" reads from the drives. Without it the computer may answer
+    /// from its memory of a file, and nothing may say otherwise.
+    readsDrive: boolean
     videos: Videos
 }
 
@@ -52,6 +55,8 @@ export type Safety = {
     second: Checked | null
     onlyHere: number
     sameDisk: boolean | null
+    /// As in Places. Not said is no.
+    readsDrive?: boolean
 }
 
 export type Mirrored = {
@@ -180,7 +185,7 @@ export function verdict(safety: Safety): Verdict {
         return {
             level: "problem",
             title: `${plural(wrong, "file needs", "files need")} a look`,
-            detail: "They are different from when they were copied, or missing. The list is below.",
+            detail: "They are missing, empty, or different from when they were copied. The list is below.",
             good: false,
         }
     }
@@ -224,8 +229,8 @@ export function verdict(safety: Safety): Verdict {
     if (sameDisk !== false) {
         return {
             level: "unsure",
-            title: `${files(total)} copied, both copies match`,
-            detail: "Every file was read back from both folders. This computer cannot tell whether they are on two physical drives: make sure they are, because one drive that fails takes everything on it.",
+            title: `${files(total)} match, but this computer cannot tell if both copies are on one drive`,
+            detail: "Every file is the same in both folders. Make sure they are on two physical drives, because one drive that fails takes everything on it.",
             good: false,
         }
     }
@@ -233,7 +238,9 @@ export function verdict(safety: Safety): Verdict {
     return {
         level: "matched",
         title: `${files(total)} copied, both copies match`,
-        detail: "Every file was read back from two different drives and is the same as when it was copied.",
+        detail: safety.readsDrive
+            ? "Every file was read back from two different drives and is the same as when it was copied."
+            : "Every file is the same as when it was copied, and the copies are on two different drives.",
         good: true,
     }
 }

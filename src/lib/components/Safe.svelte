@@ -124,6 +124,13 @@
                             library. If the drive fails, both copies are gone.
                             Choose a folder on another drive.
                         </span>
+                    {:else if places.folder && places.sameDisk === null}
+                        <br />
+                        <span class="warn">
+                            This computer cannot tell whether that folder is on
+                            another drive than the library. Make sure it is: one
+                            drive that fails takes everything on it.
+                        </span>
                     {/if}
                 </p>
             {:else}
@@ -162,9 +169,16 @@
         <section class="card">
             <h2>2. Check both copies</h2>
             <p class="text-muted">
-                Reads every photo and video back from the disk and compares it
-                with the record made when it was copied. Nothing is changed or
-                deleted. A large library takes a while.
+                {#if places?.readsDrive}
+                    Reads every photo and video back from the drives and
+                    compares it with the record made when it was copied.
+                {:else}
+                    Compares every photo and video with the record made when it
+                    was copied. For what was copied just now, unplug the drive
+                    and plug it in again first: the computer may still have the
+                    files in its memory.
+                {/if}
+                Nothing is changed or deleted. A large library takes a while.
             </p>
             <div>
                 <button

@@ -6,7 +6,7 @@
 //! photo. The rules this module must keep are in DECISIONS.md.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -20,6 +20,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     Context,
     disks::same_drive,
+    land::land,
     library::{Imported, room},
     phone::MEDIA,
 };
@@ -37,13 +38,58 @@ pub fn hex(digest: impl AsRef<[u8]>) -> String {
         .collect()
 }
 
-/// The SHA-256 of a file as the disk gives it back now.
+/// Whether `hash_file` reads from the drive and not from the computer's
+/// memory of it. Shown on Linux by a test. On macOS the same is asked for,
+/// but nobody has measured it; on Windows it is not. The window says "read
+/// back from the drive" only where this is true.
+pub const READS_DRIVE: bool = cfg!(target_os = "linux");
+
+/// Have the next read of this file come from the drive. What was written to it
+/// goes to the drive first, or the computer has to keep it in memory.
+#[cfg(target_os = "linux")]
+fn forget(file: &fs::File) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+
+    match file.sync_all() {
+        // A disk that can only be read, or has no such thing as syncing.
+        Err(e)
+            if [libc::EINVAL, libc::EROFS, libc::ENOSYS, libc::EOPNOTSUPP]
+                .contains(&e.raw_os_error().unwrap_or(0)) => {}
+        synced => synced?,
+    }
+    // SAFETY: a call about an open file of ours; it touches no memory of ours.
+    match unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) } {
+        0 => Ok(()),
+        code => Err(io::Error::from_raw_os_error(code)),
+    }
+}
+
+/// F_NOCACHE keeps what this file is read as out of memory. Untested: what an
+/// import wrote a moment ago may still be answered from there.
+#[cfg(target_os = "macos")]
+fn forget(file: &fs::File) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+
+    // SAFETY: a call about an open file of ours; it touches no memory of ours.
+    match unsafe { libc::fcntl(file.as_raw_fd(), libc::F_NOCACHE, 1) } {
+        -1 => Err(io::Error::last_os_error()),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn forget(_: &fs::File) -> io::Result<()> {
+    Ok(())
+}
+
+/// The SHA-256 of a file as the drive gives it back now (`READS_DRIVE`).
 pub fn hash_file(
     path: &Path,
     cancel: &AtomicBool,
     mut read: impl FnMut(u64),
 ) -> io::Result<String> {
     let mut file = fs::File::open(path)?;
+    forget(&file)?;
     let mut hasher = Sha256::new();
     let mut chunk = vec![0; CHUNK];
 
@@ -181,8 +227,6 @@ pub struct Item {
 
 const VIDEO: [&str; 5] = ["mov", "mp4", "m4v", "avi", "3gp"];
 
-/// Every photo and video in the folder, newest first. Hidden files and
-/// folders are passed over: the scratch files of a copy start with a dot.
 /// The photo or video the library holds at this place, written with `/`.
 /// Nothing else: not a path that climbs out, starts at a drive or a root,
 /// follows a link out of the folder, or names a file that is not media.
@@ -217,6 +261,67 @@ pub fn is_media(path: &Path) -> bool {
         .is_some_and(|e| MEDIA.contains(&e.to_lowercase().as_str()))
 }
 
+/// Whether this is the second file macOS keeps on an exFAT or FAT32 drive for
+/// a file's labels: `._IMG_0001.JPG`, which is no photo. Known by how it
+/// begins, since a photo may be named so too.
+fn is_label(path: &Path, name: &str) -> bool {
+    let mut start = [0; 4];
+    name.starts_with("._")
+        && fs::File::open(path)
+            .and_then(|mut file| file.read_exact(&mut start))
+            .is_ok()
+        && start == [0, 5, 0x16, 7]
+}
+
+/// The path as the disk spells it. One that takes IMG.HEIC and img.heic for
+/// one name finds a file under either, and lists it under the first.
+pub fn spelled(folder: &Path, relative: &str) -> String {
+    let mut at = folder.to_path_buf();
+    let mut parts = Vec::new();
+
+    for part in relative.split('/') {
+        let mut other = None;
+        let mut exact = false;
+        for entry in fs::read_dir(&at).into_iter().flatten().flatten() {
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if name == part {
+                exact = true;
+                break;
+            }
+            if name.to_lowercase() == part.to_lowercase() {
+                other = Some(name);
+            }
+        }
+        let part = other.filter(|_| !exact).unwrap_or_else(|| part.into());
+        at.push(&part);
+        parts.push(part);
+    }
+
+    parts.join("/")
+}
+
+/// Recorded paths that are in no listing, but are a listed file under another
+/// spelling: that file's path, by the recorded one.
+fn respelled<'a>(
+    folder: &Path,
+    listed: &[Item],
+    recorded: impl Iterator<Item = &'a String>,
+) -> HashMap<&'a str, String> {
+    let present: HashSet<&str> = listed.iter().map(|item| item.path.as_str()).collect();
+    recorded
+        .filter(|path| !present.contains(path.as_str()))
+        // Found under a name that is not listed: the disk folds case.
+        .filter(|path| absolute(folder, path).is_file())
+        .map(|path| (path.as_str(), spelled(folder, path)))
+        .filter(|(_, real)| present.contains(real.as_str()))
+        .collect()
+}
+
+/// Every photo and video in the folder, newest first. Hidden folders are
+/// passed over, where systems keep what was thrown away. The scratch files of
+/// a copy do not end like a photo.
 pub fn items(folder: &Path) -> Result<Vec<Item>, String> {
     if !folder.is_dir() {
         return Err("cannot find the folder".into());
@@ -231,14 +336,12 @@ pub fn items(folder: &Path) -> Result<Vec<Item>, String> {
             let path = entry.path();
             let name = entry.file_name();
 
-            if name.to_string_lossy().starts_with('.') {
-                continue;
-            }
-
             let Ok(meta) = entry.metadata() else { continue };
 
             if meta.is_dir() {
-                waiting.push(path);
+                if !name.to_string_lossy().starts_with('.') {
+                    waiting.push(path);
+                }
                 continue;
             }
 
@@ -251,6 +354,10 @@ pub fn items(folder: &Path) -> Result<Vec<Item>, String> {
             };
 
             if !MEDIA.contains(&extension.as_str()) {
+                continue;
+            }
+
+            if is_label(&path, &name.to_string_lossy()) {
                 continue;
             }
 
@@ -298,7 +405,7 @@ pub struct Problem {
 #[derive(Serialize, Clone, Default, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Checked {
-    /// Read back from the disk and equal to their checksum.
+    /// Read back and equal to their checksum.
     pub matched: usize,
     /// Of `matched`, those whose checksum is of the bytes the phone sent.
     pub from_phone: usize,
@@ -310,7 +417,11 @@ pub struct Checked {
     pub stopped: bool,
 }
 
-/// Read every photo and video in the folder back from the disk and compare it
+/// What an empty file without a checksum is: a name an import was stopped on,
+/// or a photo something else has emptied. Never a photo to vouch for.
+const EMPTY: &str = "is empty: there is no photo in it";
+
+/// Read every photo and video in the folder back (`hash_file`) and compare it
 /// with its checksum.
 pub fn check(
     folder: &Path,
@@ -321,7 +432,7 @@ pub fn check(
     let manifest = Manifest::open(folder)?;
     let known = manifest.all()?;
 
-    let phone: std::collections::HashSet<String> = manifest
+    let phone: HashSet<String> = manifest
         .0
         .prepare("SELECT path FROM checksums WHERE source = 'phone'")
         .and_then(|mut sql| sql.query_map([], |row| row.get(0))?.collect())
@@ -334,13 +445,16 @@ pub fn check(
         ..Progress::default()
     };
 
-    let present: std::collections::HashSet<&str> =
-        on_disk.iter().map(|item| item.path.as_str()).collect();
+    let present: HashSet<&str> = on_disk.iter().map(|item| item.path.as_str()).collect();
+    let other_names = respelled(folder, &on_disk, known.keys());
+    let mut also: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (recorded, real) in &other_names {
+        also.entry(real.as_str()).or_default().push(recorded);
+    }
 
-    for (path, _) in known
-        .iter()
-        .filter(|(path, _)| !present.contains(path.as_str()))
-    {
+    for (path, _) in known.iter().filter(|(path, _)| {
+        !present.contains(path.as_str()) && !other_names.contains_key(path.as_str())
+    }) {
         checked.problems.push(Problem {
             path: path.clone(),
             reason: "missing from the folder".into(),
@@ -357,6 +471,17 @@ pub fn check(
         });
         at.bytes = before + item.size;
         at.done += 1;
+
+        // Its other names have a checksum too, and it has to be that as well.
+        let others = also.get(item.path.as_str()).into_iter().flatten();
+        if let Ok(sha256) = &hashed {
+            for other in others.clone().filter(|other| known[**other].1 != *sha256) {
+                checked.problems.push(Problem {
+                    path: other.to_string(),
+                    reason: "changed since it was copied".into(),
+                });
+            }
+        }
 
         match (hashed, known.get(&item.path)) {
             (Err(e), _) if e.kind() == io::ErrorKind::Interrupted => {
@@ -376,6 +501,10 @@ pub fn check(
             (Ok(_), Some(_)) => checked.problems.push(Problem {
                 path: item.path.clone(),
                 reason: "changed since it was copied".into(),
+            }),
+            (Ok(_), None) if item.size == 0 => checked.problems.push(Problem {
+                path: item.path.clone(),
+                reason: EMPTY.into(),
             }),
             (Ok(sha256), None) => {
                 manifest.record(&item.path, item.size, &sha256, Source::Disk)?;
@@ -467,7 +596,9 @@ pub fn mirror(
         let expected = known.get(&item.path).map(|(_, sha256)| sha256.as_str());
         let before = at.bytes;
 
-        let outcome = if target.exists() {
+        let outcome = if item.size == 0 && expected.is_none() {
+            Err(EMPTY.to_string())
+        } else if target.exists() {
             match (held.get(&item.path), expected) {
                 // The checksums are what was written down, not what is there
                 // now: a file cut short since then is not the same file.
@@ -532,11 +663,13 @@ pub fn mirror(
     // A photo the library has lost is in no list of files to copy, yet the
     // library still says it was imported.
     if !mirrored.stopped && !mirrored.full {
-        let present: std::collections::HashSet<&str> =
-            source.iter().map(|item| item.path.as_str()).collect();
+        let present: HashSet<&str> = source.iter().map(|item| item.path.as_str()).collect();
+        let other_names = respelled(from, &source, known.keys());
         let mut missing: Vec<&String> = known
             .keys()
-            .filter(|path| !present.contains(path.as_str()))
+            .filter(|path| {
+                !present.contains(path.as_str()) && !other_names.contains_key(path.as_str())
+            })
             .collect();
         missing.sort();
 
@@ -650,11 +783,12 @@ fn send(
     }
 
     // Never over a file that appeared meanwhile.
-    if target.exists() {
-        return Err("the second copy holds a different file".into());
+    match land(&partial, target) {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            return Err("the second copy holds a different file".into());
+        }
+        landed => landed.doing("cannot name the copy")?,
     }
-
-    fs::rename(&partial, target).doing("cannot name the copy")?;
     clean.0 = None;
 
     let _ = fs::File::options()
@@ -679,6 +813,7 @@ pub struct Safety {
     /// Both copies are on one physical drive: one failure would take both.
     /// None when that cannot be told.
     pub same_disk: Option<bool>,
+    pub reads_drive: bool,
 }
 
 /// Check the library, and the second copy when it is there.
@@ -694,6 +829,7 @@ pub fn safety(
     let Some(second) = second else {
         return Ok(Safety {
             library,
+            reads_drive: READS_DRIVE,
             ..Safety::default()
         });
     };
@@ -714,6 +850,7 @@ pub fn safety(
         second: Some(checked),
         only_here,
         same_disk: same_drive(folder, second),
+        reads_drive: READS_DRIVE,
     })
 }
 
@@ -1396,4 +1533,9 @@ mod tests {
         assert_eq!(mirrored.problems[0].path, "rollport-library.db");
         assert!(read_folder(&other).unwrap().keys.is_empty());
     }
+}
+
+#[cfg(test)]
+mod reading {
+    include!("keeper/reading.rs");
 }

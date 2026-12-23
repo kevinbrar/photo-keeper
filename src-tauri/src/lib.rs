@@ -1,5 +1,6 @@
 mod disks;
 mod keeper;
+mod land;
 mod library;
 mod phone;
 mod state;
@@ -575,6 +576,8 @@ struct Places {
     /// Both are on one physical drive; None when that cannot be told.
     same_disk: Option<bool>,
     importing: bool,
+    /// "Check now" reads from the drives, not from memory.
+    reads_drive: bool,
     videos: Videos,
 }
 
@@ -661,6 +664,7 @@ fn places(app: &AppHandle) -> Places {
             .zip(second.as_deref())
             .and_then(|(folder, second)| disks::same_drive(folder, second)),
         videos: videos(app),
+        reads_drive: keeper::READS_DRIVE,
         folder,
         second,
         importing,

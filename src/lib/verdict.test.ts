@@ -75,7 +75,23 @@ test("both copies on one disk", () => {
 })
 
 test("cannot tell whether the disks differ", () => {
-    check(safety({ sameDisk: null }), "unsure")
+    const v = check(safety({ sameDisk: null }), "unsure")
+    // The title is what is read: it may not sound like the good news.
+    assert.doesNotMatch(v.title, /both copies match/)
+    assert.match(v.title, /cannot tell/)
+})
+
+test("reading from the drives is said only where it is so", () => {
+    for (const sameDisk of [false, null, true])
+        for (const reads of [{}, { readsDrive: false }])
+            assert.doesNotMatch(
+                verdict(safety({ sameDisk, ...reads })).detail,
+                /read|from (the|two|both)/i,
+            )
+    assert.match(
+        verdict(safety({ readsDrive: true })).detail,
+        /read back from two different drives/,
+    )
 })
 
 test("the standing warning", () => {

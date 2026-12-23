@@ -23,7 +23,7 @@ is in [docs/ours-vs-upstream.md](docs/ours-vs-upstream.md).
 
 1. Plug the iPhone in, unlock it, tap Trust.
 2. Choose the folder the photos go to (once), press **Import** and watch them
-   copy. Each file is read back from the disk and compared with what the iPhone
+   copy. Each file is read back and compared with what the iPhone
    sent before it counts as imported.
 3. Press **Photos & copies** to open the library window.
 4. On **Check copies**: choose a folder on a _different physical drive_ for the

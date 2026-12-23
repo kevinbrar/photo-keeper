@@ -16,12 +16,17 @@ guess later. Add to it; do not rewrite history.
    gone. Deleting is done by her, in the Photos app.
 
 4. **Every imported file is hashed twice.** SHA-256 of the bytes as the iPhone
-   sends them, then SHA-256 of the file read back from the disk before it gets
-   its name. A mismatch fails that file and it is tried again. The hash is kept
+   sends them, then SHA-256 of the file read back before it gets its name. A mismatch fails that file and it is tried again. The hash is kept
    in `photo-keeper-checksums.db` in the library folder, marked `phone`.
-   Limit: the read-back right after writing can be served from the computer's
-   memory rather than the disk. The Safety check, run later, reads from the
-   disk itself; that is why it exists as a separate step.
+   On Linux both this read-back and "Check now" have the computer drop its
+   memory of the file first, so the bytes come from the drive; a test counts
+   them. On macOS the same is asked for but nobody has measured it, and on
+   Windows it is not, so there an answer can come from memory, also from
+   "Check now" soon after an import. The app says "read back from the drives"
+   only on Linux, and elsewhere says to unplug the drive first.
+   A file gets its name only when it is whole, synced and checked, in one step
+   that refuses a taken name (`src-tauri/src/land.rs`). An empty file without
+   a checksum is a problem to report, never a photo.
 
 5. **A checksum is never replaced by the file it describes.** A file found
    with no checksum is given one marked `disk` (the app says it cannot vouch
