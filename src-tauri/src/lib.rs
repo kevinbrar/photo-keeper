@@ -1054,7 +1054,7 @@ fn zoom_to(app: &AppHandle, window: &WebviewWindow, zoom: f64) -> f64 {
     *SHOWN.lock().unwrap_or_else(PoisonError::into_inner) = zoom;
     // On Windows a new size, also a smallest one, takes a window out of
     // maximized; one that fills the screen has the room anyway.
-    if window.is_maximized().unwrap_or(false) {
+    if cfg!(target_os = "windows") && window.is_maximized().unwrap_or(false) {
         return zoom;
     }
 

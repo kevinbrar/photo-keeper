@@ -40,11 +40,12 @@
 
 - The import window tiles on Hyprland, and both windows were looked at from
   400x600 (the library's from 800x1030) to 2536x1030 (22 December 2026).
-- A first real import on Linux: an iPhone with iOS 26.6, 307 files to NTFS, none
-  left out of what the phone holds.
-- Photos whose originals are not on the iPhone are counted and said. Tested with
+- A first real import on Linux: an iPhone with iOS 26.6, 307 files to NTFS, all
+  matching their checksums afterwards.
+- Photos that Photos shows and no import takes, most likely because they are only
+  in iCloud, are counted and said. Tested with
   made-up databases; the number has not been compared with a real iPhone's
-  Photos app yet. The log's "read … files" line has it.
+  Photos app yet. The log has it, under "Photos shows".
 
 ## Installed on Linux
 
@@ -79,6 +80,8 @@ lose them. It is not published. Nobody should be given its installers.
 
 ## Known gaps
 
+- A photo that arrives while the iPhone is being read can be counted as not
+  copied, until Check again.
 - Closing the library window during a check, or its page dying, loses the
   progress and the Stop button; the check runs on. Press Check now again once
   it has ended.

@@ -15,7 +15,7 @@ is in [docs/ours-vs-upstream.md](docs/ours-vs-upstream.md).
 > **Do not delete photos from the iPhone because this app says they were
 > copied.** It copies what is on the iPhone. With "Optimize iPhone Storage" on,
 > some originals are only in iCloud, and the app cannot copy them. It says how
-> many Photos lists beyond what is on the iPhone. And with iCloud Photos on,
+> many more Photos shows than it can copy. And with iCloud Photos on,
 > deleting a photo on the iPhone deletes it from iCloud and your other devices
 > too.
 

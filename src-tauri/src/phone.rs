@@ -241,7 +241,7 @@ pub async fn walk(app: &AppHandle, udid: &str, ticket: u64) -> Result<Walked, Ne
     }
     // Unknown is not none: the window says so.
     let away = photos.as_ref().and_then(|photos| {
-        let gone = gone(&photos.known, &here);
+        let gone = gone(&photos.known, &here, missed);
         crate::note(
             app,
             &match &photos.elsewhere {
@@ -292,7 +292,9 @@ pub async fn walk(app: &AppHandle, udid: &str, ticket: u64) -> Result<Walked, Ne
 /// found on the phone: iCloud keeps the original, and the phone a small
 /// picture of it. A file the walk does not look for, by its extension, is not
 /// counted, and neither is a photo the phone has not finished; see `settle`.
-fn gone(known: &HashMap<String, Known>, here: &HashSet<String>) -> usize {
+/// With some `missed`, iCloud's originals not found may be ones that could not
+/// be asked about. Those are said to be missed, and none is said to be gone.
+fn gone(known: &HashMap<String, Known>, here: &HashSet<String>, missed: usize) -> usize {
     let stems: HashSet<String> = here.iter().map(|path| stem(path)).collect();
     known
         .iter()
@@ -301,7 +303,7 @@ fn gone(known: &HashMap<String, Known>, here: &HashSet<String>) -> usize {
                 extension(path).is_some_and(|extension| MEDIA.contains(&extension.as_str()))
                     && !stems.contains(&format!("{}d", stem(path)))
             }
-            Known::Kept { .. } => true,
+            Known::Kept { .. } => missed == 0,
             Known::Unshown => false,
         })
         .filter(|(path, _)| !here.contains(*path))
@@ -3421,8 +3423,9 @@ mod tests {
         // C and D.
         assert_eq!(elsewhere, 2);
         // IMG_0002, IMG_0003 and B.
-        assert_eq!(gone(&known, &here), 3);
-        assert!(!known.is_empty() && gone(&HashMap::new(), &here) == 0);
+        assert_eq!(gone(&known, &here, 0), 3);
+        // The phone stopped answering: B may be there.
+        assert_eq!(gone(&known, &here, 1), 2);
     }
 
     /// An original from a Mac or an app can have a name no Windows folder

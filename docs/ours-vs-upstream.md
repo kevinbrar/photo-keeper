@@ -24,10 +24,10 @@ Expect a conflict here, and keep both sides' intent.
 
 | File | Our change |
 | --- | --- |
-| `src-tauri/src/phone.rs` | `copy()` hashes what the phone sends and reads the file back (`landed_whole`) before naming it; names are given by `land.rs` instead of an empty file; `Proof` carries the checksum; `copy_all` records it first; what Photos lists without an original on the phone is counted (`gone`, `read_elsewhere`) |
+| `src-tauri/src/phone.rs` | `copy()` hashes what the phone sends and reads the file back (`landed_whole`) before naming it; names are given by `land.rs` instead of an empty file; `Proof` carries the checksum; `copy_all` records it first; what Photos shows and no import takes is counted (`gone`, `read_elsewhere`) |
 | `src-tauri/src/library.rs` | `Imported`: the import record goes to the second copy; `there` and `writable`: a folder whose drive is away or read-only is refused |
 | `src-tauri/src/lib.rs` | The library window and its commands; no import while a check runs; `UPDATES = false`; Help opens our README; zoom sets the smallest size of the window, not its size |
-| `src-tauri/src/state.rs` | The name in a report's details; a folder that could not be used is tried again (`retry_folder`); a date range stays with its phone (`ranged`) and is in the report |
+| `src-tauri/src/state.rs` | The name in a report's details; a folder that could not be used is tried again (`retry_folder`); a date range stays with its phone (`ranges`) and is in the report |
 | `src-tauri/tauri.conf.json` | Name, identifier, content rules for the library window, no updater address; the import window can be any size |
 | `src/lib/components/Footer.svelte` | "Photos & copies" button; no update switch |
 | `src/lib/flow.ts`, `flow.test.ts` | The words about deleting from the iPhone and about iCloud; `open_library`; `Question` comes from `src/lib/help.ts`; the dates of an import and what is only in iCloud (`takenWhen`, `awayWords`) |

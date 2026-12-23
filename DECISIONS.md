@@ -141,6 +141,6 @@ guess later. Add to it; do not rewrite history.
 24. **What an import leaves out is said beside its number.** The dates it takes
     stand above Import, because the date range goes back to any date each time
     the app opens; it survives a loose cable and a phone still locked. And what
-    Photos lists without an original on the iPhone is counted: rows of
-    Photos.sqlite whose file is not there, or that Photos marks as iCloud's.
+    Photos shows and no import takes is counted: rows of Photos.sqlite whose
+    file is not there, or that Photos marks as iCloud's.
     With any, the app does not say "Up to date".
