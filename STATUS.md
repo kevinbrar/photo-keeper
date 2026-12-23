@@ -38,6 +38,14 @@
 - A drive that is not mounted, or only for reading, is said at once and nothing
   is written (DECISIONS.md, 22).
 
+- The import window tiles on Hyprland, and both windows were looked at from
+  400x600 (the library's from 800x1030) to 2536x1030 (22 December 2026).
+- A first real import on Linux: an iPhone with iOS 26.6, 307 files to NTFS, none
+  left out of what the phone holds.
+- Photos whose originals are not on the iPhone are counted and said. Tested with
+  made-up databases; the number has not been compared with a real iPhone's
+  Photos app yet. The log's "read … files" line has it.
+
 ## Installed on Linux
 
 `scripts/install-linux.sh` builds this folder and installs it for the current
@@ -62,11 +70,11 @@ lose them. It is not published. Nobody should be given its installers.
 - The Mac and Windows installers (built by pushing a version tag).
 - Video thumbnails and HEIC display on Windows and macOS webviews.
 - What an iPhone does on Linux: `usbmuxd` is started by its udev rule when one
-  is plugged in, and the app then finds its socket. Not seen with a phone yet.
+  is plugged in, and the app then finds its socket. Seen with one iPhone.
 - Whether two folders share a drive on macOS and Windows: not built. The app
   says it cannot tell. `src-tauri/src/disks.rs` says what to ask there.
-- What is only in iCloud: the app cannot see it, so it never says photos can
-  leave the iPhone.
+- What is only in iCloud: counted, not copied, and which ones is not listed. The
+  app never says photos can leave the iPhone.
 - A library of 100–200 GB: speed of the check and of scrolling.
 
 ## Known gaps
@@ -99,7 +107,7 @@ Delete nothing from the iPhone in this test, whatever the app says.
 
 ## Next
 
-- Find photos whose originals are only in iCloud. Until then the iPhone keeps
+- Get the originals that are only in iCloud. Until then the iPhone keeps
   everything.
 - The same-drive question on macOS.
 - Albums or favourites, if she asks.

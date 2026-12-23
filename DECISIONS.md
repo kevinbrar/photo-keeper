@@ -132,3 +132,15 @@ guess later. Add to it; do not rewrite history.
     too. A folder on a drive mounted read-only is refused when it is chosen,
     not at the first photo. Both are looked at again when the window is
     clicked.
+
+23. **The import window is any size, from 400 by 600 up.** Rollport's has one
+    fixed size, and a tiling desktop (Hyprland) floats such a window and will
+    not tile it. The words stay in a column in the middle, and zoom changes the
+    page and the smallest size, not the window.
+
+24. **What an import leaves out is said beside its number.** The dates it takes
+    stand above Import, because the date range goes back to any date each time
+    the app opens; it survives a loose cable and a phone still locked. And what
+    Photos lists without an original on the iPhone is counted: rows of
+    Photos.sqlite whose file is not there, or that Photos marks as iCloud's.
+    With any, the app does not say "Up to date".

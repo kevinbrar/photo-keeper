@@ -413,6 +413,9 @@ pub struct Walked {
     /// Edits and iCloud originals Photos lists that could not be read.
     /// They are still on the phone, and a later reading may get them.
     pub missed: usize,
+    /// Photos and videos Photos lists whose originals are not on the phone,
+    /// most likely only in iCloud. No reading of this phone gets them.
+    pub away: usize,
     /// Photos can tell us dates without saying which files are favorites.
     pub favorites_available: bool,
 }
@@ -1007,15 +1010,20 @@ pub struct Report {
     pub name: String,
 }
 
-/// What a run's details start with: what ran, on what, and where the dates
-/// came from.
-fn about(ios: &str, undated: Option<&str>) -> String {
+/// What a run's details start with: what ran, on what, where the dates came
+/// from, and the date range that was asked for.
+fn about(ios: &str, undated: Option<&str>, range: Range) -> String {
     let dates = match undated {
         None => "from Photos".to_string(),
         Some(reason) => format!("from the files, as Photos could not be read: {reason}"),
     };
+    let taken = match range {
+        Range::Everything => "any date".to_string(),
+        Range::Last { days } => format!("the last {days} days"),
+        Range::Between { from, to } => format!("{from} to {to}"),
+    };
     format!(
-        "Photo Keeper {} on {} {}, iPhone with iOS {ios}\nDates: {dates}\n",
+        "Photo Keeper {} on {} {}, iPhone with iOS {ios}\nDates: {dates}\nTaken: {taken}\n",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH,
@@ -1202,6 +1210,9 @@ pub enum RollView {
         /// Edits and iCloud originals that could not be read: Up to date
         /// cannot be said while they may be on the phone.
         missed: usize,
+        /// Photos and videos without their original on the phone, of any date
+        /// and kind.
+        away: usize,
         /// New files of each kind in the range, whatever the folder takes:
         /// what each choice under Media types would add. Edits are counted
         /// with their photo.
@@ -1330,6 +1341,8 @@ pub struct State {
     pub run: Option<Run>,
     pub folder: Folder,
     pub range: Range,
+    /// The phone the range was chosen for: none if it was before any was ready.
+    ranged: Option<String>,
     pub favorites_only: bool,
     /// The folder each phone imports into, by `phone_key`. Taking a phone
     /// opens its folder; one never seen is offered the folder in use.
@@ -1366,6 +1379,7 @@ impl State {
                 None => Folder::Unset { suggested },
             },
             range: Range::Everything,
+            ranged: None,
             favorites_only: false,
             folders,
             update: None,
@@ -1539,7 +1553,7 @@ impl State {
         Some(path)
     }
 
-    /// How far back to reach, for this run only.
+    /// How far back to reach, until the app is closed or another phone taken.
     /// Two days typed the wrong way round are the days between them: the
     /// date fields do not stop a typed date.
     pub fn set_range(&mut self, range: Range) {
@@ -1547,7 +1561,8 @@ impl State {
             self.range = match range {
                 Range::Between { from, to } if from > to => Range::Between { from: to, to: from },
                 range => range,
-            }
+            };
+            self.ranged = self.phone.as_ref().map(|phone| phone.udid.clone());
         }
     }
 
@@ -1680,10 +1695,13 @@ impl State {
     /// yet: then the folder in use is everybody's.
     /// Answers the folder to read.
     fn take(&mut self, udid: String) -> Option<PathBuf> {
-        // Only the report of this phone carries its date range on into Continue.
-        if !matches!(&self.run, Some(Run::Finished(report)) if report.udid == udid) {
+        // A date range is for one phone: it stays when that phone comes back,
+        // from a loose cable or a report's Continue, and one chosen before any
+        // phone was ready is for the first. Losing it unsaid imports everything.
+        if self.ranged.as_ref().is_some_and(|whose| *whose != udid) {
             self.range = Range::Everything;
         }
+        self.ranged = Some(udid.clone());
 
         let key = phone_key(&udid);
         // A folder chosen by hand a moment ago is this phone's from now on.
@@ -2051,7 +2069,7 @@ impl State {
             settings: facts.settings.clone(),
             cancel: Arc::new(AtomicBool::new(false)),
             media,
-            about: about(version, walked.undated.as_deref()),
+            about: about(version, walked.undated.as_deref(), self.range),
         };
         let name = name.clone();
 
@@ -2311,6 +2329,7 @@ impl State {
             undated,
             favorites_available: walked.favorites_available,
             missed: walked.missed,
+            away: walked.away,
             counts: counts(
                 fresh
                     .iter()
@@ -2394,7 +2413,11 @@ mod tests {
             ])),
             ..finished()
         }
-        .described(&about("26.0", Some("Photos.sqlite: cannot open it")));
+        .described(&about(
+            "26.0",
+            Some("Photos.sqlite: cannot open it"),
+            Range::Last { days: 7 },
+        ));
 
         let details = report.details;
         assert!(details.contains("iPhone with iOS 26.0\n"));
@@ -2403,6 +2426,7 @@ mod tests {
             lines,
             [
                 "Dates: from the files, as Photos could not be read: Photos.sqlite: cannot open it",
+                "Taken: the last 7 days",
                 "Ended: stopped",
                 "Imported: 3",
                 "Not copied: 2",
@@ -2786,6 +2810,69 @@ mod tests {
         replugged.heard(listed(vec![phone("a")]));
         assert_eq!(on(&replugged), Some("a"));
         assert!(replugged.range == week);
+    }
+
+    /// A loose cable, or a range chosen while the phone was still locked, must
+    /// not quietly turn "the last 7 days" into the whole camera roll.
+    #[test]
+    fn a_range_outlasts_a_cable_pulled_and_a_phone_not_ready_yet() {
+        let week = Range::Last { days: 7 };
+
+        let mut loose = state(vec![phone("a")]);
+        loose.set_range(week);
+        loose.heard(listed(vec![]));
+        loose.heard(listed(vec![phone("a")]));
+        assert_eq!(on(&loose), Some("a"));
+        assert!(loose.range == week);
+
+        let mut locked = state(vec![waiting("a", Need::Unlock)]);
+        locked.set_range(week);
+        locked.heard(listed(vec![phone("a")]));
+        assert_eq!(on(&locked), Some("a"));
+        assert!(locked.range == week);
+
+        // It was for the first phone, and no other.
+        locked.heard(listed(vec![phone("b")]));
+        assert_eq!(on(&locked), Some("b"));
+        assert!(locked.range == Range::Everything);
+
+        // And not for a phone it was never chosen for, after one was pulled.
+        let mut other = state(vec![phone("a")]);
+        other.set_range(week);
+        other.heard(listed(vec![]));
+        other.heard(listed(vec![phone("b")]));
+        assert!(other.range == Range::Everything);
+
+        // Chosen while no phone was there, it is for whichever comes.
+        other.heard(listed(vec![]));
+        other.set_range(week);
+        other.heard(listed(vec![phone("a")]));
+        assert!(other.range == week);
+    }
+
+    /// The range goes by the day a photo was taken, as its name does, and never
+    /// by the day its file was last written on the phone.
+    #[test]
+    fn a_range_goes_by_the_day_taken_not_the_day_written() {
+        let now = chrono::Local::now().fixed_offset();
+        let long_ago = now - chrono::Duration::days(60);
+        let file = |path: &str,
+                    taken: chrono::DateTime<chrono::FixedOffset>,
+                    written: chrono::DateTime<chrono::FixedOffset>| Media {
+            taken,
+            mtime: written.naive_utc(),
+            ..media(path, 1)
+        };
+        let roll = [
+            file("/DCIM/100APPLE/EDITED_TODAY.HEIC", long_ago, now),
+            file("/DCIM/100APPLE/TAKEN_TODAY.HEIC", now, long_ago),
+        ];
+
+        let none = HashSet::new();
+        let taken: Vec<&str> = wanted(&roll, Takes::EVERYTHING, Range::Last { days: 7 }, &none)
+            .map(|file| file.name.as_str())
+            .collect();
+        assert_eq!(taken, ["TAKEN_TODAY.HEIC"]);
     }
 
     /// Only favorites lasts until quit, even when chosen before connecting.
@@ -3178,6 +3265,7 @@ mod tests {
             media,
             undated: None,
             missed: 0,
+            away: 0,
             favorites_available: true,
         }
     }
@@ -4427,6 +4515,18 @@ mod tests {
             }),
         );
         samples.push(missed);
+
+        let mut away = state(vec![phone("a")]);
+        open(&mut away, folder(HashSet::new()));
+        let at = ticket(&away);
+        away.roll_read(
+            at,
+            Ok(Walked {
+                away: 4120,
+                ..walked(roll())
+            }),
+        );
+        samples.push(away);
 
         let mut offered = ready(None);
         offered.found("9.9.9".into(), true);

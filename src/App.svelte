@@ -171,6 +171,7 @@
                 return sentences(
                     flow.favoritesOnly ? "Only favorites" : null,
                     `${count(view.items)} ${view.items === 1 ? "photo or video" : "photos and videos"}, ${size(view.bytes)} to import`,
+                    view.dates,
                     // When an update blocks Import, the footer already
                     // announces the restart on every screen.
                     view.blocked ? null : view.warning?.text,
@@ -180,15 +181,12 @@
                     view.title,
                     view.detail,
                     view.reason,
+                    view.away,
                     view.badge === "done" ? ICLOUD : null,
                     view.after,
                 )
             case "current":
-                return sentences(
-                    flow.favoritesOnly ? "Favorites up to date" : "Up to date",
-                    view.detail,
-                    ICLOUD,
-                )
+                return sentences(view.title, view.detail, view.away, ICLOUD)
             // Once per phase, without announcing each new count.
             case "counting":
                 return SCAN[view.phase]
@@ -285,8 +283,9 @@
 
 <svelte:window onkeydown={keys} onclickcapture={once} onkeydowncapture={once} />
 
-<!-- The window has one size, set in tauri.conf.json, and every screen fills
-     it: a window that fits each screen jumps as the screens change. -->
+<!-- The window is any size a person or a tiling desktop gives it, from the
+     smallest in tauri.conf.json up. Every screen fills it and keeps its words
+     in a column: a window that fits each screen jumps as the screens change. -->
 <main class="flex h-screen cursor-default flex-col text-sm select-none">
     <BitsConfig defaultPortalTo="body > main">
         {#if view.screen === "setup"}

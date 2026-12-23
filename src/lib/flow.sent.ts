@@ -1316,6 +1316,7 @@ export const SENT = [
         },
         "newest": []
       },
+      "away": 0,
       "counts": {
         "livePhotos": 0,
         "liveVideos": 1,
@@ -1443,6 +1444,7 @@ export const SENT = [
           }
         ]
       },
+      "away": 0,
       "counts": {
         "livePhotos": 0,
         "liveVideos": 0,
@@ -1585,6 +1587,7 @@ export const SENT = [
           }
         ]
       },
+      "away": 0,
       "counts": {
         "livePhotos": 0,
         "liveVideos": 0,
@@ -1805,6 +1808,7 @@ export const SENT = [
           }
         ]
       },
+      "away": 0,
       "counts": {
         "livePhotos": 0,
         "liveVideos": 1,
@@ -1963,6 +1967,7 @@ export const SENT = [
           }
         ]
       },
+      "away": 0,
       "counts": {
         "livePhotos": 0,
         "liveVideos": 1,
@@ -2121,6 +2126,166 @@ export const SENT = [
           }
         ]
       },
+      "away": 4120,
+      "counts": {
+        "livePhotos": 0,
+        "liveVideos": 1,
+        "photos": 1,
+        "screenRecordings": 0,
+        "screenshots": 0,
+        "videos": 1
+      },
+      "favoritesAvailable": true,
+      "hidden": 1,
+      "missed": 0,
+      "new": {
+        "bytes": 4,
+        "edits": 1,
+        "files": 4,
+        "items": 3,
+        "kinds": {
+          "livePhotos": 0,
+          "liveVideos": 0,
+          "photos": 1,
+          "screenRecordings": 0,
+          "screenshots": 0,
+          "videos": 1
+        },
+        "newest": [
+          {
+            "edit": true,
+            "kind": "photos",
+            "name": "IMG_E0003.JPG",
+            "path": "/PhotoData/Mutations/DCIM/100APPLE/IMG_0003/Adjustments/FullSizeRender.jpg"
+          },
+          {
+            "edit": false,
+            "kind": "videos",
+            "name": "IMG_0002.MOV",
+            "path": "/DCIM/100APPLE/IMG_0002.MOV"
+          },
+          {
+            "edit": false,
+            "kind": "photos",
+            "name": "IMG_0001.HEIC",
+            "path": "/DCIM/100APPLE/IMG_0001.HEIC"
+          }
+        ]
+      },
+      "roll": "done",
+      "undated": false
+    },
+    "run": null,
+    "source": {
+      "chosen": {
+        "name": "iPhone",
+        "state": "ready",
+        "udid": "a",
+        "version": "26.1"
+      },
+      "devices": [
+        {
+          "name": "iPhone",
+          "state": "ready",
+          "udid": "a",
+          "version": "26.1"
+        }
+      ],
+      "source": "listed"
+    },
+    "updates": {
+      "check": true,
+      "newer": null
+    }
+  },
+  {
+    "favoritesOnly": false,
+    "folder": {
+      "example": "2026-09-02_15-04-11_IMG_0001.HEIC",
+      "folder": "known",
+      "free": 18446744073709551615,
+      "frozen": false,
+      "lastImport": null,
+      "layout": "{taken:%Y-%m-%d_%H-%M-%S}_{name}",
+      "network": false,
+      "path": "/tmp/x",
+      "takes": [
+        "photos",
+        "livePhotos",
+        "liveVideos",
+        "videos",
+        "screenshots",
+        "screenRecordings"
+      ]
+    },
+    "presets": [
+      {
+        "items": 3,
+        "range": {
+          "range": "everything"
+        }
+      },
+      {
+        "items": 0,
+        "range": {
+          "days": 7,
+          "range": "last"
+        }
+      },
+      {
+        "items": 0,
+        "range": {
+          "days": 30,
+          "range": "last"
+        }
+      },
+      {
+        "items": 0,
+        "range": {
+          "days": 365,
+          "range": "last"
+        }
+      }
+    ],
+    "range": {
+      "range": "everything"
+    },
+    "roll": {
+      "all": {
+        "bytes": 4,
+        "edits": 1,
+        "files": 4,
+        "items": 3,
+        "kinds": {
+          "livePhotos": 0,
+          "liveVideos": 0,
+          "photos": 1,
+          "screenRecordings": 0,
+          "screenshots": 0,
+          "videos": 1
+        },
+        "newest": [
+          {
+            "edit": true,
+            "kind": "photos",
+            "name": "IMG_E0003.JPG",
+            "path": "/PhotoData/Mutations/DCIM/100APPLE/IMG_0003/Adjustments/FullSizeRender.jpg"
+          },
+          {
+            "edit": false,
+            "kind": "videos",
+            "name": "IMG_0002.MOV",
+            "path": "/DCIM/100APPLE/IMG_0002.MOV"
+          },
+          {
+            "edit": false,
+            "kind": "photos",
+            "name": "IMG_0001.HEIC",
+            "path": "/DCIM/100APPLE/IMG_0001.HEIC"
+          }
+        ]
+      },
+      "away": 0,
       "counts": {
         "livePhotos": 0,
         "liveVideos": 1,
@@ -2282,6 +2447,7 @@ export const SENT = [
           }
         ]
       },
+      "away": 0,
       "counts": {
         "livePhotos": 0,
         "liveVideos": 1,
@@ -2445,6 +2611,7 @@ export const SENT = [
           }
         ]
       },
+      "away": 0,
       "counts": {
         "livePhotos": 0,
         "liveVideos": 1,
@@ -2606,6 +2773,7 @@ export const SENT = [
           }
         ]
       },
+      "away": 0,
       "counts": {
         "livePhotos": 0,
         "liveVideos": 1,
@@ -2768,6 +2936,7 @@ export const SENT = [
           }
         ]
       },
+      "away": 0,
       "counts": {
         "livePhotos": 0,
         "liveVideos": 1,
@@ -3106,6 +3275,7 @@ export const SENT = [
           }
         ]
       },
+      "away": 0,
       "counts": {
         "livePhotos": 0,
         "liveVideos": 1,
@@ -3272,6 +3442,7 @@ export const SENT = [
           }
         ]
       },
+      "away": 0,
       "counts": {
         "livePhotos": 0,
         "liveVideos": 1,
@@ -3435,6 +3606,7 @@ export const SENT = [
           }
         ]
       },
+      "away": 0,
       "counts": {
         "livePhotos": 0,
         "liveVideos": 1,
@@ -3597,6 +3769,7 @@ export const SENT = [
           }
         ]
       },
+      "away": 0,
       "counts": {
         "livePhotos": 0,
         "liveVideos": 1,
@@ -3768,6 +3941,7 @@ export const SENT = [
           }
         ]
       },
+      "away": 0,
       "counts": {
         "livePhotos": 0,
         "liveVideos": 1,
@@ -3944,6 +4118,7 @@ export const SENT = [
           }
         ]
       },
+      "away": 0,
       "counts": {
         "livePhotos": 0,
         "liveVideos": 1,
@@ -4120,6 +4295,7 @@ export const SENT = [
           }
         ]
       },
+      "away": 0,
       "counts": {
         "livePhotos": 0,
         "liveVideos": 1,
@@ -4296,6 +4472,7 @@ export const SENT = [
           }
         ]
       },
+      "away": 0,
       "counts": {
         "livePhotos": 0,
         "liveVideos": 1,
@@ -4472,6 +4649,7 @@ export const SENT = [
           }
         ]
       },
+      "away": 0,
       "counts": {
         "livePhotos": 0,
         "liveVideos": 1,
@@ -4648,6 +4826,7 @@ export const SENT = [
           }
         ]
       },
+      "away": 0,
       "counts": {
         "livePhotos": 0,
         "liveVideos": 1,

@@ -561,7 +561,7 @@
         tabindex="-1"
         inert={options}
         bind:clientHeight={stage}
-        class="relative flex grow flex-col items-center px-8 text-center outline-none"
+        class="relative flex min-h-0 grow flex-col items-center overflow-x-hidden overflow-y-auto px-8 text-center outline-none"
     >
         <div class="min-h-6 shrink-1 grow-0 basis-[28px]"></div>
         <div
@@ -569,7 +569,7 @@
             bind:clientHeight={block}
             data-screen
             class={[
-                "flex w-full shrink-0 flex-col items-center [view-transition-name:screen]",
+                "flex w-full max-w-md shrink-0 flex-col items-center [view-transition-name:screen]",
                 placed &&
                     "motion-safe:transition-transform motion-safe:duration-250 motion-safe:ease-out",
             ]}
@@ -706,6 +706,7 @@
                                 {view.details}
                             </p>
                         {/key}
+                        <p class="mt-1 text-muted">{view.dates}</p>
 
                         <Button
                             variant="main"
@@ -792,6 +793,7 @@
                         {#if view.reason}
                             <Reason reason={view.reason} />
                         {/if}
+                        {@render away(view.away)}
                         {#if view.badge === "done"}
                             {@render icloud()}
                         {/if}
@@ -850,12 +852,13 @@
                             {@render reveal()}
                         </div>
                     {:else}
-                        <h1 class={heading}>Up to date</h1>
+                        <h1 class={heading}>{view.title}</h1>
                         <p
                             class="mt-2 text-sm text-balance whitespace-pre-line text-muted"
                         >
                             {view.detail}
                         </p>
+                        {@render away(view.away)}
                         <div class="mt-6 flex items-center gap-2">
                             <Button
                                 variant="secondary"
@@ -905,15 +908,24 @@
     </div>
 </div>
 
+<!-- Beside every "done": how much of the library is not here to be copied. -->
+{#snippet away(text: string | null)}
+    {#if text}
+        <p class="mt-3 text-sm font-medium text-balance text-orange-11">
+            {text}
+        </p>
+    {/if}
+{/snippet}
+
 {#snippet icloud()}
     <button
         type="button"
         onclick={() =>
             tell("show_help", { page: "troubleshooting", section: "icloud" })}
         title="How to get iCloud originals"
-        class="rounded px-1 text-xs text-muted underline-offset-2 transition-colors hover:text-ink hover:underline {view.screen ===
+        class="rounded px-1 text-xs text-balance text-muted underline-offset-2 transition-colors hover:text-ink hover:underline {view.screen ===
         'current'
-            ? 'mt-4 flex min-h-6 items-center gap-1'
+            ? 'mt-4 flex min-h-6 max-w-xs items-center gap-1'
             : 'mt-2 underline decoration-faint hover:decoration-current'}"
     >
         {ICLOUD}
@@ -938,17 +950,17 @@
 
 <svelte:window onkeydown={shortcut} />
 
-<!-- pl-7 matches the help button and its gap on the right, so a centred
-     sentence centres on the window. -->
+<!-- The space before a centred sentence matches the buttons on the right, so
+     it centres on the window; a narrow one has room for only part of it. -->
 <Dialog.Root bind:open={options}>
     <Footer updates={flow.updates}>
         {#if view.screen === "importing"}
-            <span class="grow pl-7 text-center">
+            <span class="grow pl-7 text-center sm:pl-36">
                 Stop keeps what is copied.
             </span>
         {:else if view.screen === "done"}
             <span
-                class="flex grow items-center justify-center gap-2 pl-7 text-center"
+                class="flex grow items-center justify-center gap-2 pl-7 text-center sm:pl-36"
             >
                 {#if view.next === "reading"}
                     <!-- The prompts' spinner: the phone is being read. Continue
@@ -1003,7 +1015,7 @@
         />
         <!-- 8 px above the footer (h-12), and 12 px below the window top at most. -->
         <Dialog.Content
-            class="fixed right-3 bottom-14 left-3 z-50 rounded-xl border border-line bg-canvas text-sm shadow-xl transition-[opacity,translate] duration-150 ease-out [view-transition-name:options] data-ending-style:translate-y-2 data-ending-style:opacity-0 data-starting-style:translate-y-2 data-starting-style:opacity-0 motion-reduce:transition-none"
+            class="fixed right-3 bottom-14 left-3 z-50 max-w-md rounded-xl border border-line bg-canvas text-sm shadow-xl transition-[opacity,translate] duration-150 ease-out [view-transition-name:options] data-ending-style:translate-y-2 data-ending-style:opacity-0 data-starting-style:translate-y-2 data-starting-style:opacity-0 motion-reduce:transition-none"
         >
             <Dialog.Title class="sr-only">Options</Dialog.Title>
             <!-- The menus belong inside the dialog for screen readers, but

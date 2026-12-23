@@ -54,6 +54,9 @@ export type Roll =
           /// Edits and iCloud originals that could not be read. They may
           /// still be on the phone.
           missed: number
+          /// Photos and videos Photos lists whose originals are not on the
+          /// iPhone, of any date and kind.
+          away: number
           /// New files of each kind in the range, whatever the folder takes.
           /// Edits are counted with their photo.
           counts: Counts
@@ -316,7 +319,10 @@ export type Screen =
     | { screen: "counting"; found: number; phase: Phase }
     | {
           screen: "current"
+          title: string
           detail: string
+          /// What is in Photos but not on the iPhone, when something is.
+          away: string | null
           badge: "done"
           /// Check again waits: an update is installing.
           blocked: boolean
@@ -327,6 +333,8 @@ export type Screen =
           items: number
           bytes: number
           details: string
+          /// Which days it takes: "Taken in the last 7 days".
+          dates: string
           /// Import waits: an update is installing, and the restart would
           /// end the copy.
           blocked: boolean
@@ -350,6 +358,8 @@ export type Screen =
     | {
           screen: "done"
           title: string
+          /// What is in Photos but not on the iPhone, when something is.
+          away: string | null
           detail: string
           /// What the machine said, when the run failed or a file would not
           /// copy.
@@ -433,6 +443,20 @@ export function when(range: Range) {
     }
 }
 
+/// The dates an import takes, beside the number it is about to copy. They go
+/// back to any date when the app opens again, and a person who chose a week
+/// must not find that out from the folder.
+export function takenWhen(range: Range) {
+    switch (range.range) {
+        case "everything":
+            return "Taken on any date"
+        case "last":
+            return `Taken in the ${when(range).toLowerCase()}`
+        case "between":
+            return `Taken ${when(range)}`
+    }
+}
+
 /// What a file can be called. A folder keeps whichever it was created with.
 export const LAYOUTS = [
     {
@@ -462,6 +486,15 @@ export const SCAN: Record<Phase, string> = {
 /// A scan can only see originals available on the phone.
 export const ICLOUD =
     "Originals only in iCloud are not included, so do not delete anything from the iPhone."
+
+/// What Photos lists and no import from this iPhone can copy, said with a
+/// number wherever the window says it is done: 302 of 5,000 is not a library.
+export function awayWords(roll: Roll | null) {
+    if (roll?.roll !== "done" || roll.away === 0) return null
+    return roll.away === 1
+        ? "1 more in Photos is not stored on this iPhone, most likely only in iCloud. It is not copied."
+        : `${count(roll.away)} more in Photos are not stored on this iPhone, most likely only in iCloud. They are not copied.`
+}
 
 /// Up to date compares the selection with the folder's history. A file
 /// stays in that history even after someone moves or deletes it.
@@ -923,6 +956,13 @@ export function screen(flow: Flow): Screen {
 
         return {
             screen: "current",
+            title:
+                roll.away > 0
+                    ? "Nothing new on this iPhone"
+                    : flow.favoritesOnly
+                      ? "Favorites up to date"
+                      : "Up to date",
+            away: awayWords(roll),
             badge: "done",
             blocked: installing(flow),
             detail: `${history(roll.all.items, flow.favoritesOnly)}${last === null ? "" : `\nThe last import was ${since(last)}.`}`,
@@ -938,6 +978,7 @@ export function screen(flow: Flow): Screen {
         items: roll.new.items,
         bytes: roll.new.bytes,
         details: breakdown(roll.new),
+        dates: takenWhen(flow.range),
         warning: blocked
             ? {
                   tone: "note",
@@ -966,7 +1007,9 @@ export function screen(flow: Flow): Screen {
                           tone: "note",
                           text: "If the connection to the network drive drops, the import stops. You can continue it later.",
                       }
-                    : null,
+                    : roll.away > 0
+                      ? { tone: "note", text: awayWords(roll)! }
+                      : null,
     }
 }
 
@@ -1078,6 +1121,7 @@ function report(
                   ? "Continue"
                   : "Import",
         other: other && { udid: other.udid, name: other.name },
+        away: awayWords(roll),
     } as const
 
     if (run.end === "busy") {
