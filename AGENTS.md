@@ -21,8 +21,8 @@ copied or checked.
 4. If the second copy's drive is plugged in, press **Update second copy**.
 5. Press **Check now** and read the result to her exactly as the app words it.
 6. Never tell her she can delete photos from the iPhone, whatever the app says.
-   The check compares the files that were copied. It cannot see originals that
-   are only in iCloud, and with iCloud Photos on, deleting on the iPhone deletes
+   The check compares the files that were copied. It cannot check
+   originals that are only in iCloud, and with iCloud Photos on, deleting on the iPhone deletes
    from iCloud too. If she asks, tell her that and send her to Kevin.
 
 If the phone is not found: unlock it, tap Trust, try another cable or port. On

@@ -236,21 +236,23 @@ pub async fn walk(app: &AppHandle, udid: &str, ticket: u64) -> Result<Walked, Ne
             );
         }
         here.extend(found.iter().map(|file| file.path.clone()));
-        // An original that could not be asked about is missed, not gone.
-        if unread > 0 {
-            here.extend(
-                known
-                    .iter()
-                    .filter(|(_, known)| matches!(known, Known::Kept { .. }))
-                    .map(|(path, _)| path.clone()),
-            );
-        }
         media.extend(found);
         missed = unread;
     }
-    let away = photos
-        .as_ref()
-        .map_or(0, |photos| photos.elsewhere + gone(&photos.known, &here));
+    // Unknown is not none: the window says so.
+    let away = photos.as_ref().and_then(|photos| {
+        let gone = gone(&photos.known, &here);
+        crate::note(
+            app,
+            &match &photos.elsewhere {
+                Ok(elsewhere) => format!(
+                    "Photos shows {gone} without a file on the phone, and {elsewhere} more as iCloud's"
+                ),
+                Err(reason) => format!("cannot count what is only in iCloud: {reason}"),
+            },
+        );
+        photos.elsewhere.as_ref().ok().map(|count| count + gone)
+    });
 
     // How long each part took, so a slow reading can be told apart in a log,
     // and which files it found, so two readings of one phone can be compared.
@@ -267,7 +269,7 @@ pub async fn walk(app: &AppHandle, udid: &str, ticket: u64) -> Result<Walked, Ne
     crate::note(
         app,
         &format!(
-            "read {} files ({identity:016x}): the walk {:.1}s, Photos.sqlite {} MB in {:.1}s and {} tries, all {:.1}s, {missed} edits or originals unreadable, {away} more listed by Photos without their original on the phone",
+            "read {} files ({identity:016x}): the walk {:.1}s, Photos.sqlite {} MB in {:.1}s and {} tries, all {:.1}s, {missed} edits or originals unreadable",
             media.len(),
             walking.as_secs_f64(),
             copied.bytes >> 20,
@@ -667,11 +669,12 @@ const BUSY: Duration = Duration::from_secs(60);
 
 /// Photos' record: what it knows about each file by its path on the phone,
 /// whether it identified favorites, and how many photos and videos it says
-/// are iCloud's, without an original here.
+/// are iCloud's, without an original here. Failing to count those costs
+/// nothing else of the record.
 struct Photos {
     known: HashMap<String, Known>,
     favorites_available: bool,
-    elsewhere: usize,
+    elsewhere: Result<usize, String>,
 }
 
 /// Fetch a copy of Photos' record and read it.
@@ -753,7 +756,7 @@ async fn photos(
                 return Ok(Photos {
                     known,
                     favorites_available,
-                    elsewhere: read_elsewhere(&db).doing("cannot read Photos.sqlite")?,
+                    elsewhere: read_elsewhere(&db).map_err(|e| e.to_string()),
                 });
             }
             kept = (after[0] == before[0]).then_some(before[0]);
@@ -851,7 +854,7 @@ async fn pull(
 
 /// How many photos and videos Photos shows from iCloud's store, taken on
 /// another device, that it does not say are on this phone: the rows
-/// `read_photos` leaves out. Not those synced from a computer, nor what other
+/// `read_photos` leaves out, so no import takes them, wherever they are. Not those synced from a computer, nor what other
 /// people share.
 fn read_elsewhere(path: &Path) -> rusqlite::Result<usize> {
     let db =
@@ -1736,6 +1739,8 @@ impl<'a> Tally<'a> {
             // thousand, so what it was is reported at the end of the run.
             trouble: (!self.lost.is_empty()).then_some(Trouble(self.lost)),
             // Written by whoever started the run, who knows what it ran on.
+            range: crate::state::Range::Everything,
+            away: None,
             name: String::new(),
             details: String::new(),
         }

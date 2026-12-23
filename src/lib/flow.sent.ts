@@ -1316,7 +1316,7 @@ export const SENT = [
         },
         "newest": []
       },
-      "away": 0,
+      "away": null,
       "counts": {
         "livePhotos": 0,
         "liveVideos": 1,
@@ -1694,6 +1694,7 @@ export const SENT = [
     },
     "roll": null,
     "run": {
+      "away": 0,
       "bytes": 1,
       "details": "Ended: done\nImported: 12\nNot copied: 0\n",
       "end": "done",
@@ -1707,6 +1708,9 @@ export const SENT = [
           "path": "/DCIM/100APPLE/IMG_0001.HEIC"
         }
       ],
+      "range": {
+        "range": "everything"
+      },
       "run": "finished",
       "seconds": 1,
       "trouble": null,
@@ -1808,7 +1812,7 @@ export const SENT = [
           }
         ]
       },
-      "away": 0,
+      "away": null,
       "counts": {
         "livePhotos": 0,
         "liveVideos": 1,
@@ -3072,12 +3076,16 @@ export const SENT = [
       "seen": 0
     },
     "run": {
+      "away": 0,
       "bytes": 1,
       "details": "Ended: done\nImported: 10\nNot copied: 2\n  a file: the copy stopped unexpectedly\n  IMG_0002.MOV: timed out\n",
       "end": "done",
       "imported": 10,
       "name": "iPhone",
       "newest": [],
+      "range": {
+        "range": "everything"
+      },
       "run": "finished",
       "seconds": 1,
       "trouble": {
@@ -3991,6 +3999,7 @@ export const SENT = [
       "undated": false
     },
     "run": {
+      "away": 0,
       "bytes": 1,
       "details": "Ended: done\nImported: 12\nNot copied: 0\n",
       "end": "done",
@@ -4004,6 +4013,9 @@ export const SENT = [
           "path": "/DCIM/100APPLE/IMG_0001.HEIC"
         }
       ],
+      "range": {
+        "range": "everything"
+      },
       "run": "finished",
       "seconds": 1,
       "trouble": null,
@@ -4168,6 +4180,7 @@ export const SENT = [
       "undated": false
     },
     "run": {
+      "away": 0,
       "bytes": 1,
       "details": "Ended: stopped\nImported: 12\nNot copied: 0\n",
       "end": "stopped",
@@ -4181,6 +4194,9 @@ export const SENT = [
           "path": "/DCIM/100APPLE/IMG_0001.HEIC"
         }
       ],
+      "range": {
+        "range": "everything"
+      },
       "run": "finished",
       "seconds": 1,
       "trouble": null,
@@ -4345,6 +4361,7 @@ export const SENT = [
       "undated": false
     },
     "run": {
+      "away": 0,
       "bytes": 1,
       "details": "Ended: the disk was full\nImported: 12\nNot copied: 0\n",
       "end": "full",
@@ -4358,6 +4375,9 @@ export const SENT = [
           "path": "/DCIM/100APPLE/IMG_0001.HEIC"
         }
       ],
+      "range": {
+        "range": "everything"
+      },
       "run": "finished",
       "seconds": 1,
       "trouble": null,
@@ -4522,6 +4542,7 @@ export const SENT = [
       "undated": false
     },
     "run": {
+      "away": 0,
       "bytes": 1,
       "details": "Ended: the iPhone was unplugged\nImported: 12\nNot copied: 0\n",
       "end": "unplugged",
@@ -4535,6 +4556,9 @@ export const SENT = [
           "path": "/DCIM/100APPLE/IMG_0001.HEIC"
         }
       ],
+      "range": {
+        "range": "everything"
+      },
       "run": "finished",
       "seconds": 1,
       "trouble": null,
@@ -4699,6 +4723,7 @@ export const SENT = [
       "undated": false
     },
     "run": {
+      "away": 0,
       "bytes": 1,
       "details": "Ended: another import was writing into the folder\nImported: 0\nNot copied: 0\n",
       "end": "busy",
@@ -4712,6 +4737,9 @@ export const SENT = [
           "path": "/DCIM/100APPLE/IMG_0001.HEIC"
         }
       ],
+      "range": {
+        "range": "everything"
+      },
       "run": "finished",
       "seconds": 1,
       "trouble": null,
@@ -4876,6 +4904,7 @@ export const SENT = [
       "undated": false
     },
     "run": {
+      "away": 0,
       "bytes": 1,
       "details": "Ended: failed: the disk went away\nImported: 12\nNot copied: 0\n",
       "end": "failed",
@@ -4889,6 +4918,9 @@ export const SENT = [
           "path": "/DCIM/100APPLE/IMG_0001.HEIC"
         }
       ],
+      "range": {
+        "range": "everything"
+      },
       "reason": "the disk went away",
       "run": "finished",
       "seconds": 1,
@@ -4977,12 +5009,16 @@ export const SENT = [
       "seen": 0
     },
     "run": {
+      "away": 0,
       "bytes": 1,
       "details": "Ended: done\nImported: 12\nNot copied: 1\n  IMG_0001.HEIC: the file vanished\n",
       "end": "done",
       "imported": 12,
       "name": "iPhone",
       "newest": [],
+      "range": {
+        "range": "everything"
+      },
       "run": "finished",
       "seconds": 1,
       "trouble": {

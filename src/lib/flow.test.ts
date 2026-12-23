@@ -93,6 +93,8 @@ const finished = (changes: Partial<Report> = {}): Flow["run"] =>
         udid: phone.udid,
         name: phone.name,
         details: "",
+        range: { range: "everything" },
+        away: 0,
         ...changes,
     }) as Flow["run"]
 
@@ -1108,7 +1110,38 @@ describe("photos whose originals are not on the iPhone", () => {
         const shown = screen(flow({ roll: away(4120) }))
         assert.ok(shown.screen === "current")
         assert.doesNotMatch(shown.title, /up to date/i)
-        assert.match(shown.away ?? "", /^4,?120 more .*not stored/)
+        assert.match(shown.away ?? "", /^4,?120 more .* are not copied/)
+    })
+
+    test("a filter that leaves photos out does not speak for the iPhone", () => {
+        const shown = screen(
+            flow({ roll: away(4120), range: { range: "last", days: 7 } }),
+        )
+        assert.ok(shown.screen === "current")
+        assert.doesNotMatch(shown.title, /iPhone|up to date/i)
+    })
+
+    test("not counted is not none", () => {
+        const roll = { ...read(0), away: null }
+        const shown = screen(flow({ roll }))
+        assert.ok(shown.screen === "current")
+        assert.doesNotMatch(shown.title, /up to date/i)
+        assert.match(shown.away ?? "", /may hold more in iCloud/)
+    })
+
+    test("a report says its own dates and count, also with the phone gone", () => {
+        const run = finished({ range: { range: "last", days: 7 }, away: 4120 })
+        const shown = done(flow({ run, source: missing, roll: null }))
+        assert.equal(shown.dates, "Taken in the last 7 days")
+        assert.match(shown.away ?? "", /^4,?120 more/)
+    })
+
+    test("a network folder's note does not hide it", () => {
+        const shown = screen(
+            flow({ roll: away(9, 3), folder: folder({ network: true }) }),
+        )
+        assert.ok(shown.screen === "ready")
+        assert.match(shown.warning?.text ?? "", /^9 more .* network drive/)
     })
 
     test("with none elsewhere it is up to date", () => {
@@ -1120,14 +1153,14 @@ describe("photos whose originals are not on the iPhone", () => {
 
     test("a report of an import says it too", () => {
         const shown = done(flow({ run: finished(), roll: away(1) }))
-        assert.match(shown.away ?? "", /^1 more .* is not stored/)
+        assert.match(shown.away ?? "", /^1 more .* is not copied/)
     })
 
     test("before Import it is a note, behind a disk that is too small", () => {
         const shown = screen(flow({ roll: away(4120, 3) }))
         assert.ok(shown.screen === "ready")
         assert.equal(shown.warning?.tone, "note")
-        assert.match(shown.warning?.text ?? "", /more in Photos are not stored/)
+        assert.match(shown.warning?.text ?? "", /more in Photos are not copied/)
 
         const full = screen(
             flow({ roll: away(4120, 3), folder: folder({ free: 1 }) }),

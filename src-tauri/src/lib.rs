@@ -1051,6 +1051,13 @@ fn zoom_to(app: &AppHandle, window: &WebviewWindow, zoom: f64) -> f64 {
         .unwrap_or(1.0);
 
     let _ = window.set_zoom(zoom);
+    *SHOWN.lock().unwrap_or_else(PoisonError::into_inner) = zoom;
+    // On Windows a new size, also a smallest one, takes a window out of
+    // maximized; one that fills the screen has the room anyway.
+    if window.is_maximized().unwrap_or(false) {
+        return zoom;
+    }
+
     let least = LogicalSize::new(width * zoom, height * zoom);
     let _ = window.set_min_size(Some(least));
     // Not every system grows a window that is under its new smallest size.
@@ -1063,7 +1070,6 @@ fn zoom_to(app: &AppHandle, window: &WebviewWindow, zoom: f64) -> f64 {
             ));
         }
     }
-    *SHOWN.lock().unwrap_or_else(PoisonError::into_inner) = zoom;
     zoom
 }
 

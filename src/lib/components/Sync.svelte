@@ -790,6 +790,7 @@
                         >
                             {view.detail}
                         </p>
+                        <p class="mt-1 text-sm text-muted">{view.dates}</p>
                         {#if view.reason}
                             <Reason reason={view.reason} />
                         {/if}

@@ -180,6 +180,7 @@
                 return sentences(
                     view.title,
                     view.detail,
+                    view.dates,
                     view.reason,
                     view.away,
                     view.badge === "done" ? ICLOUD : null,
