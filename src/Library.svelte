@@ -4,10 +4,10 @@
     import ChevronLeft from "@lucide/svelte/icons/chevron-left"
     import ChevronRight from "@lucide/svelte/icons/chevron-right"
     import X from "@lucide/svelte/icons/x"
-    import "../../theme.css"
-    import Safe from "$lib/components/Safe.svelte"
-    import Tile from "$lib/components/Tile.svelte"
-    import { size } from "$lib/flow"
+    import "./theme.css"
+    import Safe from "./lib/components/Safe.svelte"
+    import Tile from "./lib/components/Tile.svelte"
+    import { size } from "./lib/flow"
     import {
         byMonth,
         drawable,
@@ -16,8 +16,8 @@
         years,
         type Item,
         type Places,
-    } from "$lib/library"
-    import { address, heic, useFolder } from "$lib/thumbs"
+    } from "./lib/library"
+    import { address, heic, useFolder } from "./lib/thumbs"
 
     // The library window: the photos by month, and the safety check. How it
     // looks is in src/theme.css; what it says about safety is decided in
@@ -140,7 +140,7 @@
 
 <svelte:window onkeydown={keys} />
 
-<main class="flex h-full flex-col text-sm">
+<main class="flex h-screen flex-col text-sm">
     <header
         class="flex shrink-0 items-center gap-3 border-b border-line bg-subtle px-4 py-2.5"
     >

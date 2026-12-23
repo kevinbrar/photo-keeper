@@ -3,7 +3,7 @@
     import { listen } from "@tauri-apps/api/event"
     import CircleAlert from "@lucide/svelte/icons/circle-alert"
     import ShieldCheck from "@lucide/svelte/icons/shield-check"
-    import { size } from "$lib/flow"
+    import { size } from "../flow"
     import {
         mirrored,
         percent,
@@ -13,7 +13,7 @@
         type Problem,
         type Progress,
         type Safety,
-    } from "$lib/library"
+    } from "../library"
 
     // The safety check: the second copy, the check of both copies, and what
     // the result means for the iPhone. The words about safety come from

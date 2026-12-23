@@ -2,21 +2,11 @@ use std::{collections::HashSet, path::Path};
 
 use crate::{
     Context,
-    state::{FolderFacts, Media, Range, Settings, Takes, default_layout, local},
+    state::{
+        FolderFacts, Key, Media, Setting, Settings, Takes, check_layout, default_layout, shown,
+        stored,
+    },
 };
-
-/// Identity is where it lived on the phone, its size, and the whole second it
-/// last changed — so moving or renaming the local copy afterwards does not
-/// import it again. Whole seconds, because the CLI writes the fraction too.
-pub type Key = (String, u64, i64);
-
-pub fn key(file: &Media) -> Key {
-    (
-        file.path.clone(),
-        file.size,
-        file.mtime.and_utc().timestamp(),
-    )
-}
 
 /// What an import leaves free on the disk. At 0 bytes macOS and the apps
 /// beside us start to fail, and one iPhone video can be over 1 GB.
@@ -47,37 +37,51 @@ pub fn read_folder(path: &Path) -> Result<FolderFacts, String> {
     };
 
     // Not a library. Its answers are ours to change until the first import,
-    // and nothing has been written into it.
-    if !Library::claimed(path)? {
-        return Ok(plain);
-    }
+    // and nothing has been written into it. A folder the CLI imported into
+    // starts with the CLI's names, so the files it holds are found.
+    let Some(library) = Library::open(path)? else {
+        return Ok(FolderFacts {
+            settings: Settings {
+                layout: cli_layout(path).map_or_else(default_layout, |layout| shown(&layout)),
+                ..Settings::default()
+            },
+            ..plain
+        });
+    };
 
-    let (keys, last) = keys(path)?;
-    let library = Library::open(path)?;
+    let (keys, last) = keys(&library)?;
 
     Ok(FolderFacts {
         keys,
         last,
-        settings: Settings {
-            layout: library.setting("layout")?.unwrap_or_else(default_layout),
-            takes: Takes::read(&library.setting("takes")?.unwrap_or_default()),
-        },
+        settings: library.settings()?,
         ..plain
     })
 }
 
-/// What the folder has taken, and when it last took anything. A folder with no
-/// rollport-library.db has taken nothing, and reading it makes none.
+/// The layout the CLI stored in its media.db, if it is there and fits ours.
+/// Only read: media.db stays the CLI's.
+fn cli_layout(folder: &Path) -> Option<String> {
+    let db = rusqlite::Connection::open_with_flags(
+        folder.join("media.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .ok()?;
+    let layout: String = db
+        .query_row(
+            "SELECT value FROM settings WHERE key = 'layout'",
+            [],
+            |row| row.get(0),
+        )
+        .ok()?;
+    check_layout(&layout).is_ok().then_some(layout)
+}
+
+/// What the library has taken, and when it last took anything.
 ///
 /// An error is not an empty set: "not imported" would fetch every file again
 /// under a `_1` name.
-fn keys(folder: &Path) -> Result<(HashSet<Key>, Option<i64>), String> {
-    if !Library::claimed(folder)? {
-        return Ok((HashSet::new(), None));
-    }
-
-    let library = Library::open(folder)?;
-
+fn keys(library: &Library) -> Result<(HashSet<Key>, Option<i64>), String> {
     // CAST floors the CLI's float to the second, as `key` does.
     let keys = library
         .0
@@ -107,26 +111,9 @@ fn keys(folder: &Path) -> Result<(HashSet<Key>, Option<i64>), String> {
     Ok((keys, last))
 }
 
-/// The files of this camera roll the folder takes and has never taken.
-pub fn new<'a>(
-    media: &'a [Media],
-    takes: Takes,
-    range: Range,
-    keys: &'a HashSet<Key>,
-) -> impl Iterator<Item = &'a Media> {
-    media
-        .iter()
-        .filter(move |file| takes.takes(file))
-        // The dates picked are days in this timezone, and the file is named
-        // with its local day too, so the filter compares the same thing. AFC
-        // reports UTC.
-        .filter(move |file| range.takes(local(file.taken()).date()))
-        .filter(|file| !keys.contains(&key(file)))
-}
-
-/// Whether the folder sits on a network drive. rollport-library.db runs in SQLite's WAL
-/// mode, which does not work over a network file system, and a copy there can
-/// fail halfway when the link drops.
+/// Whether the folder sits on a network drive. SQLite's WAL mode does not work
+/// over a network file system, so rollport-library.db is kept in its older
+/// journal mode there, and a copy there can fail halfway when the link drops.
 #[cfg(target_os = "macos")]
 fn on_network(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
@@ -171,29 +158,51 @@ fn on_network(path: &Path) -> bool {
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
-fn on_network(_: &Path) -> bool {
-    false
+/// The same question on Linux, by the file system the folder is on: NFS, or
+/// SMB through any of the kernel's three drivers. A share the desktop mounts
+/// through FUSE (gvfs) looks like any other FUSE disk here.
+#[cfg(target_os = "linux")]
+fn on_network(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+
+    // From linux/magic.h. libc names only the first two.
+    const NFS: u32 = 0x6969;
+    const SMB: u32 = 0x517b;
+    const SMB2: u32 = 0xfe53_4d42;
+    const CIFS: u32 = 0xff53_4d42;
+
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    let mut info = std::mem::MaybeUninit::<libc::statfs>::uninit();
+
+    // SAFETY: `path` ends in NUL, and `info` is read only after statfs filled it.
+    // The type is a signed word whose width differs by architecture; the
+    // magic numbers are its low 32 bits.
+    unsafe {
+        libc::statfs(path.as_ptr(), info.as_mut_ptr()) == 0
+            && [NFS, SMB, SMB2, CIFS].contains(&(info.assume_init().f_type as u32))
+    }
 }
 
 pub struct Library(rusqlite::Connection);
 
 impl Library {
-    /// The folder is a library once rollport-library.db is in it, and not before. A
+    /// Open the folder's library, or None when it is not one: the folder is a
+    /// library once rollport-library.db is in it, and not before. This will
+    /// not bring one into being: choosing a folder in a dialog makes no file
+    /// in it. One that is there is brought up to this schema and version. A
     /// folder that will not say is not called new: that would unfreeze its
     /// naming and write our settings over its own.
-    pub fn claimed(folder: &Path) -> Result<bool, String> {
-        folder
+    pub fn open(folder: &Path) -> Result<Option<Self>, String> {
+        let claimed = folder
             .join("rollport-library.db")
             .try_exists()
-            .doing("cannot read the folder")
-    }
-
-    /// Open an existing library. This will not bring one into being: choosing
-    /// a folder in a dialog makes no file in it. One that is there is brought
-    /// up to this schema and version.
-    pub fn open(folder: &Path) -> Result<Self, String> {
-        Self::connect(folder, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .doing("cannot read the folder")?;
+        if !claimed {
+            return Ok(None);
+        }
+        Self::connect(folder, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE).map(Some)
     }
 
     /// Open this folder's library, and make it if it is not there yet. Called
@@ -214,7 +223,19 @@ impl Library {
         // already has files on disk.
         db.busy_timeout(std::time::Duration::from_secs(10))
             .doing("cannot prepare rollport-library.db")?;
-        let _ = db.pragma_update(None, "journal_mode", "WAL");
+        // WAL needs memory shared between the processes that open the file,
+        // which a network file system does not give. The mode is kept in the
+        // file, so a library moved onto a share is switched back on open.
+        // SQLite keeps WAL while another computer has the file open in it,
+        // and the two would then write past each other. A mode that cannot be
+        // set at all, as in a folder only to be read, changes nothing.
+        let network = on_network(folder);
+        let mode = if network { "DELETE" } else { "WAL" };
+        let set =
+            db.pragma_update_and_check(None, "journal_mode", mode, |row| row.get::<_, String>(0));
+        if network && set.is_ok_and(|now| now.eq_ignore_ascii_case("wal")) {
+            return Err("rollport-library.db is open on another computer. Quit Photo Keeper there, then try again.".into());
+        }
 
         let version: i64 = db
             .pragma_query_value(None, "user_version", |row| row.get(0))
@@ -304,6 +325,21 @@ impl Library {
             .doing("cannot read rollport-library.db")
     }
 
+    /// What the folder takes and how it names files, as written down. One
+    /// never written is the built-in default, and a folder from before
+    /// `kinds` keeps the answer 0.1.0 wrote under `takes`.
+    pub fn settings(&self) -> Result<Settings, String> {
+        Ok(Settings {
+            layout: self
+                .setting("layout")?
+                .map_or_else(default_layout, |layout| shown(&layout)),
+            takes: match self.setting("kinds")? {
+                Some(kinds) => Takes::read(&kinds),
+                None => Takes::read_0_1_0(&self.setting("takes")?.unwrap_or_default()),
+            },
+        })
+    }
+
     fn set(&self, key: &str, value: &str) -> Result<(), String> {
         self.0
             .execute(
@@ -314,16 +350,30 @@ impl Library {
             .doing("cannot write to rollport-library.db")
     }
 
-    /// Write the folder's settings down. The layout only while no file has been
-    /// named with it: the count is asked here, not of keys that may be old.
-    pub fn write_settings(&self, settings: &Settings) -> Result<(), String> {
-        self.set("takes", settings.takes.stored())?;
+    /// Write the settings a new folder was given in memory, where the library
+    /// has none yet. One already there may be from another window, and stays.
+    pub fn seed_settings(&self, settings: &Settings) -> Result<(), String> {
+        self.0
+            .execute(
+                "INSERT OR IGNORE INTO settings VALUES ('kinds', ?1), ('layout', ?2)",
+                rusqlite::params![settings.takes.stored(), stored(&settings.layout)],
+            )
+            .map(|_| ())
+            .doing("cannot write to rollport-library.db")
+    }
 
-        if self.imported()? == 0 {
-            self.set("layout", &settings.layout)?;
+    /// Write one setting down. The layout only while no file has been named
+    /// with it: the count is asked here, not of keys that may be old.
+    pub fn write_setting(&self, setting: &Setting) -> Result<(), String> {
+        match setting {
+            Setting::Layout(layout) => {
+                if self.imported()? != 0 {
+                    return Err("Files here are already named this way.".into());
+                }
+                self.set("layout", &stored(layout))
+            }
+            Setting::Takes(takes) => self.set("kinds", &takes.stored()),
         }
-
-        Ok(())
     }
 }
 
@@ -336,11 +386,9 @@ pub struct Imported {
 impl Imported {
     /// What `folder` has imported, or None when it is not a library.
     pub fn of(folder: &Path) -> Result<Option<Self>, String> {
-        if !Library::claimed(folder)? {
+        let Some(library) = Library::open(folder)? else {
             return Ok(None);
-        }
-
-        let library = Library::open(folder)?;
+        };
         let media = library
             .0
             .prepare("SELECT afc_path, st_size, st_mtime, synced_at FROM media")
@@ -407,6 +455,7 @@ impl Imported {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::{Range, key, wanted};
 
     fn folder(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("rollport-{name}-{}", std::process::id()));
@@ -415,15 +464,33 @@ mod tests {
         dir
     }
 
+    /// With the fraction of a second the CLI keeps on its mtimes.
     fn file(path: &str) -> Media {
         Media {
-            path: path.into(),
             size: 42,
             mtime: chrono::DateTime::from_timestamp(1_700_000_000, 300_000_000)
                 .unwrap()
                 .naive_utc(),
-            still: None,
+            ..Media::at(path, "2023-11-14 22:13:20")
         }
+    }
+
+    /// The CLI's files are found under the names it gave them.
+    #[test]
+    fn a_cli_folder_starts_with_the_cli_layout() {
+        let dir = folder("cli");
+        let cli = rusqlite::Connection::open(dir.join("media.db")).unwrap();
+        cli.execute_batch(
+            "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO settings VALUES ('layout', '{mtime:%Y}/{mtime:%m}/{name}');",
+        )
+        .unwrap();
+
+        let facts = read_folder(&dir).unwrap();
+        assert_eq!(facts.settings.layout, "{taken:%Y}/{taken:%m}/{name}");
+        assert!(!dir.join("rollport-library.db").exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A folder the CLI filled must not look untouched. It writes that column
@@ -442,7 +509,7 @@ mod tests {
             )
             .unwrap();
 
-        let (keys, _) = keys(&dir).unwrap();
+        let (keys, _) = keys(&Library::open(&dir).unwrap().unwrap()).unwrap();
         assert!(keys.contains(&key(&file)));
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -480,7 +547,7 @@ mod tests {
             .record(&file("/DCIM/100APPLE/IMG_0001.HEIC"))
             .unwrap();
 
-        let (_, last) = keys(&dir).unwrap();
+        let (_, last) = keys(&Library::open(&dir).unwrap().unwrap()).unwrap();
         let now = chrono::Utc::now().timestamp();
         assert!(last.is_some_and(|last| (now - last).abs() < 60));
 
@@ -506,7 +573,7 @@ mod tests {
             .unwrap();
             drop(db);
 
-            let library = Library::open(&dir).unwrap();
+            let library = Library::open(&dir).unwrap().unwrap();
             let stamped: i64 = library
                 .0
                 .pragma_query_value(None, "user_version", |row| row.get(0))
@@ -527,7 +594,7 @@ mod tests {
             .pragma_update(None, "user_version", 4)
             .unwrap();
 
-        let library = Library::open(&dir).unwrap();
+        let library = Library::open(&dir).unwrap().unwrap();
         let stamped: i64 = library
             .0
             .pragma_query_value(None, "user_version", |row| row.get(0))
@@ -568,24 +635,36 @@ mod tests {
         let dir = folder("frozen");
         let library = Library::create(&dir).unwrap();
         let first = Settings {
-            layout: "{mtime:%Y}/{name}".into(),
-            takes: Takes::Photos,
+            layout: "{taken:%Y}/{name}".into(),
+            takes: Takes::read_0_1_0("photos"),
         };
 
-        library.write_settings(&first).unwrap();
+        library.seed_settings(&first).unwrap();
+        library.seed_settings(&Settings::default()).unwrap();
+        assert_eq!(
+            library.setting("layout").unwrap().as_deref(),
+            Some("{mtime:%Y}/{name}")
+        );
         library
             .record(&file("/DCIM/100APPLE/IMG_0001.HEIC"))
             .unwrap();
+        assert!(
+            library
+                .write_setting(&Setting::Layout(default_layout()))
+                .is_err()
+        );
         library
-            .write_settings(&Settings {
-                layout: default_layout(),
-                takes: Takes::Videos,
-            })
+            .write_setting(&Setting::Takes(Takes::read("photos")))
             .unwrap();
 
         let settings = read_folder(&dir).unwrap().settings;
         assert_eq!(settings.layout, first.layout);
-        assert!(matches!(settings.takes, Takes::Videos));
+        // Stored as 0.1.0 can read it.
+        assert_eq!(
+            library.setting("layout").unwrap().as_deref(),
+            Some("{mtime:%Y}/{name}")
+        );
+        assert_eq!(settings.takes, Takes::read("photos"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -600,27 +679,23 @@ mod tests {
         assert!(!gone.exists());
     }
 
-    /// The dates picked are days here, and AFC says UTC: a photo taken late
-    /// at night falls on the local day. Only seen away from UTC.
+    /// Half past midnight in Tokyo is the day before in UTC, and the day
+    /// after wherever the computer is in Europe or the Americas.
     #[test]
-    fn a_range_takes_the_local_day_of_a_photo() {
-        let night = ["2026-09-03 23:30:00", "2026-09-04 00:30:00"]
-            .map(|at| chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%d %H:%M:%S").unwrap())
-            .into_iter()
-            .find(|utc| local(*utc).date() != utc.date());
-        let Some(utc) = night else {
-            return;
-        };
-
+    fn a_range_takes_the_day_a_photo_was_taken_where_it_was_taken() {
+        let tokyo = chrono::DateTime::parse_from_rfc3339("2026-09-04T00:30:00+09:00").unwrap();
         let photo = [Media {
-            mtime: utc,
+            taken: tokyo,
             ..file("/DCIM/100APPLE/IMG_0001.HEIC")
         }];
-        let on = |day| Range::Between { from: day, to: day };
-        let taken = |range| new(&photo, Takes::Everything, range, &HashSet::new()).count();
+        let on = |day: &str| {
+            let day = day.parse().unwrap();
+            Range::Between { from: day, to: day }
+        };
+        let taken = |range| wanted(&photo, Takes::EVERYTHING, range, &HashSet::new()).count();
 
-        assert_eq!(taken(on(local(utc).date())), 1);
-        assert_eq!(taken(on(utc.date())), 0);
+        assert_eq!(taken(on("2026-09-04")), 1);
+        assert_eq!(taken(on("2026-09-03")), 0);
     }
 
     #[test]
@@ -632,7 +707,7 @@ mod tests {
         ];
         let keys = HashSet::from([key(&media[1])]);
 
-        let new: Vec<_> = new(&media, Takes::Everything, Range::Everything, &keys)
+        let new: Vec<_> = wanted(&media, Takes::EVERYTHING, Range::Everything, &keys)
             .map(|file| file.path.as_str())
             .collect();
         assert_eq!(

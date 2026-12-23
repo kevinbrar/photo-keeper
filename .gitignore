@@ -1,7 +1,7 @@
 .DS_Store
 node_modules
-/build
-/.svelte-kit
+/dist
+/.svelte-check
 /package
 /screens
 .env
@@ -14,9 +14,9 @@ vite.config.ts.timestamp-*
 CLAUDE.md
 .claude
 
-# Notes, audits and research live in docs/ on this machine only, never in git.
-# docs/ holds nothing else in git than the README's pictures.
+# Working notes in docs/ stay on this machine; pictures and written docs do not.
 /docs/*
 !/docs/*.svg
 !/docs/*.webp
 !/docs/*.png
+!/docs/*.md

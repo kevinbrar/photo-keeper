@@ -745,7 +745,7 @@ mod tests {
     use super::*;
     use crate::{
         library::{Library, read_folder},
-        state::{Media, Settings, Takes},
+        state::{Kind, Media, Settings, Takes},
     };
 
     static GO: AtomicBool = AtomicBool::new(false);
@@ -916,7 +916,7 @@ mod tests {
         );
         assert_eq!(check(&to, &GO, |_| {}).unwrap().matched, 3);
         // It imported nothing, so the second copy is no library either.
-        assert!(!Library::claimed(&to).unwrap());
+        assert!(Library::open(&to).unwrap().is_none());
     }
 
     #[test]
@@ -1191,9 +1191,9 @@ mod tests {
         let path = library(name);
         let library = Library::create(&path).unwrap();
         library
-            .write_settings(&Settings {
-                layout: "{mtime:%Y}/{name}".into(),
-                takes: Takes::Photos,
+            .seed_settings(&Settings {
+                layout: "{taken:%Y}/{name}".into(),
+                takes: Takes::of([Kind::Photo]),
             })
             .unwrap();
 
@@ -1212,7 +1212,7 @@ mod tests {
                     mtime: chrono::DateTime::from_timestamp(1_700_000_000 + n as i64, 300_000_000)
                         .unwrap()
                         .naive_utc(),
-                    still: None,
+                    ..Media::at("", "2024-01-01 00:00:00")
                 })
                 .unwrap();
         }
@@ -1241,8 +1241,8 @@ mod tests {
         // When the library last imported, not when the copy was made.
         assert_eq!(ours.last, Some(1_704_164_645));
         assert_eq!(theirs.last, ours.last);
-        assert_eq!(theirs.settings.layout, "{mtime:%Y}/{name}");
-        assert!(matches!(theirs.settings.takes, Takes::Photos));
+        assert_eq!(theirs.settings.layout, "{taken:%Y}/{name}");
+        assert_eq!(theirs.settings.takes, Takes::of([Kind::Photo]));
 
         // A second run adds nothing twice.
         mirror(&from, &to, &GO, |_| {}).unwrap();
@@ -1260,7 +1260,7 @@ mod tests {
         let mirrored = mirror(&from, &to, &GO, |_| {}).unwrap();
 
         assert_eq!(mirrored.problems.len(), 1);
-        assert!(!Library::claimed(&to).unwrap());
+        assert!(Library::open(&to).unwrap().is_none());
     }
 
     #[test]
@@ -1271,7 +1271,7 @@ mod tests {
         let mirrored = mirror(&from, &to, &AtomicBool::new(true), |_| {}).unwrap();
 
         assert!(mirrored.stopped);
-        assert!(!Library::claimed(&to).unwrap());
+        assert!(Library::open(&to).unwrap().is_none());
     }
 
     /// The second copy's own records and settings are added to, never
@@ -1286,13 +1286,13 @@ mod tests {
             mtime: chrono::DateTime::from_timestamp(1_600_000_000, 0)
                 .unwrap()
                 .naive_utc(),
-            still: None,
+            ..Media::at("", "2024-01-01 00:00:00")
         };
         let theirs = Library::create(&to).unwrap();
         theirs
-            .write_settings(&Settings {
+            .seed_settings(&Settings {
                 layout: "{name}".into(),
-                takes: Takes::Videos,
+                takes: Takes::of([Kind::Video]),
             })
             .unwrap();
         theirs.record(&own).unwrap();
@@ -1302,10 +1302,10 @@ mod tests {
 
         let facts = read_folder(&to).unwrap();
         assert_eq!(facts.keys.len(), 4);
-        assert!(facts.keys.contains(&crate::library::key(&own)));
+        assert!(facts.keys.contains(&crate::state::key(&own)));
         assert!(read_folder(&from).unwrap().keys.is_subset(&facts.keys));
         assert_eq!(facts.settings.layout, "{name}");
-        assert!(matches!(facts.settings.takes, Takes::Videos));
+        assert_eq!(facts.settings.takes, Takes::of([Kind::Video]));
     }
 
     /// A record that could not be written is said, not passed over: she
@@ -1341,7 +1341,7 @@ mod tests {
         assert_eq!(mirrored.problems.len(), 1);
         assert_eq!(mirrored.problems[0].path, "rollport-library.db");
         assert!(mirrored.problems[0].reason.starts_with("in the library: "));
-        assert!(!Library::claimed(&to).unwrap());
+        assert!(Library::open(&to).unwrap().is_none());
     }
 
     /// A photo the library has lost is still in its record. Carried, the
@@ -1358,7 +1358,7 @@ mod tests {
         assert_eq!(mirrored.problems.len(), 1);
         assert_eq!(mirrored.problems[0].path, "2024/05/IMG_0001.HEIC");
         assert_eq!(mirrored.problems[0].reason, "missing from the library");
-        assert!(!Library::claimed(&to).unwrap());
+        assert!(Library::open(&to).unwrap().is_none());
     }
 
     /// A run that was stopped has not looked: it blames no file.
@@ -1389,7 +1389,7 @@ mod tests {
         assert_eq!(mirrored.already, 2);
         assert_eq!(mirrored.problems.len(), 1);
         assert_eq!(mirrored.problems[0].path, "2024/05/IMG_0002.MOV");
-        assert!(!Library::claimed(&to).unwrap());
+        assert!(Library::open(&to).unwrap().is_none());
         assert_eq!(
             fs::read(absolute(&to, "2024/05/IMG_0002.MOV")).unwrap(),
             b"a video"

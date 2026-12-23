@@ -1,7 +1,7 @@
 <script lang="ts">
     import Film from "@lucide/svelte/icons/film"
-    import { nameOf, type Item } from "$lib/library"
-    import { thumb } from "$lib/thumbs"
+    import { nameOf, type Item } from "../library"
+    import { thumb } from "../thumbs"
 
     // One photo or video in the grid. Its small picture is made only once it
     // scrolls near the window.

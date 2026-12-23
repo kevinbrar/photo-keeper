@@ -1,0 +1,25 @@
+/// The questions on Rollport's Troubleshooting page, which the app links to
+/// by id. Rollport takes these from its site (site/src/help.ts), which is not
+/// kept here.
+export type Question =
+    | "mac-cannot-open"
+    | "windows-protected"
+    | "windows-apple-devices"
+    | "linux-usbmuxd"
+    | "nothing-happens"
+    | "trust-refused"
+    | "cannot-connect"
+    | "camera-roll"
+    | "photos-unread"
+    | "folder-unusable"
+    | "not-enough-space"
+    | "not-copied"
+    | "counts"
+    | "icloud"
+    | "folder-busy"
+    | "network-drive"
+    | "linux-blank"
+    | "windows-heic"
+    | "update-failed"
+    | "forget"
+    | "something-else"
