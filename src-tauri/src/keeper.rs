@@ -21,7 +21,7 @@ use crate::{
     Context,
     disks::same_drive,
     land::land,
-    library::{Imported, room, there},
+    library::{Imported, room, there, writable},
     phone::MEDIA,
 };
 
@@ -560,7 +560,9 @@ pub fn mirror(
     cancel: &AtomicBool,
     mut progress: impl FnMut(&Progress),
 ) -> Result<Mirrored, String> {
-    there(to).map_err(|reason| format!("the second copy: {reason}"))?;
+    there(to)
+        .and_then(|()| writable(to))
+        .map_err(|reason| format!("the second copy: {reason}"))?;
 
     apart(from, to)?;
 

@@ -22,6 +22,9 @@ pub fn room(path: &Path) -> u64 {
 /// can stand on the system disk while the drive is away: photos would land
 /// there, and the library would look empty.
 pub fn there(folder: &Path) -> Result<(), String> {
+    // A place that mounts its drive when it is used does so for this, and not
+    // for a question about the folder itself.
+    let _ = std::fs::read_dir(folder);
     if crate::disks::drive_away(folder) {
         return Err("the drive this folder is on is not mounted".into());
     }
@@ -34,7 +37,7 @@ pub fn there(folder: &Path) -> Result<(), String> {
 /// Whether files can be put in the folder. Asked of the system, so nothing is
 /// written to find out; any answer but a plain no is left to the import.
 #[cfg(unix)]
-fn writable(folder: &Path) -> Result<(), String> {
+pub fn writable(folder: &Path) -> Result<(), String> {
     use std::os::unix::ffi::OsStrExt;
 
     let Ok(path) = std::ffi::CString::new(folder.as_os_str().as_bytes()) else {
@@ -44,17 +47,21 @@ fn writable(folder: &Path) -> Result<(), String> {
     if unsafe { libc::access(path.as_ptr(), libc::W_OK) } == 0 {
         return Ok(());
     }
-    match std::io::Error::last_os_error().raw_os_error() {
-        Some(libc::EROFS) => {
-            Err("its drive is mounted read-only, so nothing can be saved to it".into())
-        }
-        Some(libc::EACCES) => Err("you are not allowed to save files in it".into()),
-        _ => Ok(()),
+    refusal(std::io::Error::last_os_error().raw_os_error()).map_or(Ok(()), |no| Err(no.into()))
+}
+
+/// What the system's no means, or None when it is no plain no.
+#[cfg(unix)]
+fn refusal(code: Option<i32>) -> Option<&'static str> {
+    match code {
+        Some(libc::EROFS) => Some("its drive is mounted read-only, so nothing can be saved to it"),
+        Some(libc::EACCES) => Some("you are not allowed to save files in it"),
+        _ => None,
     }
 }
 
 #[cfg(not(unix))]
-fn writable(_: &Path) -> Result<(), String> {
+pub fn writable(_: &Path) -> Result<(), String> {
     Ok(())
 }
 
@@ -738,6 +745,9 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_folder_that_takes_no_files_is_refused_before_an_import() {
+        assert!(refusal(Some(libc::EROFS)).unwrap().contains("read-only"));
+        assert_eq!(refusal(Some(libc::EIO)), None);
+
         let dir = folder("sealed");
         assert!(read_folder(&dir).is_ok());
         // Root may write anywhere it is not read-only.

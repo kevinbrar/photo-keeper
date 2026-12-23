@@ -1655,7 +1655,7 @@ impl State {
     /// be back. It stays as it is until the read says better.
     pub fn retry_folder(&mut self) -> Option<FolderReading> {
         match &self.folder {
-            Folder::Broken { path, .. } if !self.copying() => {
+            Folder::Broken { path, .. } if !self.copying() && self.folder_ticket.is_none() => {
                 let path = path.clone();
                 Some(self.start_folder_reading(path))
             }
@@ -3081,6 +3081,7 @@ mod tests {
         assert!(matches!(&state.folder, Folder::Broken { .. }));
 
         let reading = state.retry_folder().unwrap();
+        assert!(state.retry_folder().is_none(), "one read at a time");
         state.folder_read(reading, Ok(folder(HashSet::new())));
         assert!(state.folder.facts().is_some());
     }

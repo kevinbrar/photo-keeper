@@ -16,6 +16,7 @@ if [ "${1:-}" = "--uninstall" ]; then
 fi
 
 cd "$(dirname "$0")/.."
+unset CARGO_TARGET_DIR
 pnpm install --frozen-lockfile
 pnpm tauri build --no-bundle
 
