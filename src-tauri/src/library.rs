@@ -18,15 +18,61 @@ pub fn room(path: &Path) -> u64 {
     fs4::available_space(path).map_or(u64::MAX, |free| free.saturating_sub(KEEP_FREE))
 }
 
+/// Whether the folder is there, and on its drive. A folder with a drive's name
+/// can stand on the system disk while the drive is away: photos would land
+/// there, and the library would look empty.
+pub fn there(folder: &Path) -> Result<(), String> {
+    // A place that mounts its drive when it is used does so for this, and not
+    // for a question about the folder itself.
+    let _ = std::fs::read_dir(folder);
+    if crate::disks::drive_away(folder) {
+        return Err("the drive this folder is on is not mounted".into());
+    }
+    if !folder.is_dir() {
+        return Err("cannot find the folder".into());
+    }
+    Ok(())
+}
+
+/// Whether files can be put in the folder. Asked of the system, so nothing is
+/// written to find out; any answer but a plain no is left to the import.
+#[cfg(unix)]
+pub fn writable(folder: &Path) -> Result<(), String> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let Ok(path) = std::ffi::CString::new(folder.as_os_str().as_bytes()) else {
+        return Ok(());
+    };
+    // SAFETY: `path` ends in NUL and lives through the call.
+    if unsafe { libc::access(path.as_ptr(), libc::W_OK) } == 0 {
+        return Ok(());
+    }
+    refusal(std::io::Error::last_os_error().raw_os_error()).map_or(Ok(()), |no| Err(no.into()))
+}
+
+/// What the system's no means, or None when it is no plain no.
+#[cfg(unix)]
+fn refusal(code: Option<i32>) -> Option<&'static str> {
+    match code {
+        Some(libc::EROFS) => Some("its drive is mounted read-only, so nothing can be saved to it"),
+        Some(libc::EACCES) => Some("you are not allowed to save files in it"),
+        _ => None,
+    }
+}
+
+#[cfg(not(unix))]
+pub fn writable(_: &Path) -> Result<(), String> {
+    Ok(())
+}
+
 /// What a folder says about itself. Every answer about importing is the
 /// folder's own, so it is read back from it rather than remembered: after an
 /// import it is a library, and it holds more than it did.
 pub fn read_folder(path: &Path) -> Result<FolderFacts, String> {
     // An unplugged drive, which `claimed` would call a folder with no rollport-library.db.
     // Import would fail at the first file; the window should say it now.
-    if !path.is_dir() {
-        return Err("cannot find the folder".into());
-    }
+    there(path)?;
+    writable(path)?;
 
     let plain = FolderFacts {
         keys: HashSet::new(),
@@ -677,6 +723,42 @@ mod tests {
 
         assert!(read_folder(&gone).is_err());
         assert!(!gone.exists());
+    }
+
+    /// Were the drive's place there without it, photos would go to the system
+    /// disk. `disks` has the cases; this is that every way in asks.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_drive_that_is_not_mounted_is_refused_everywhere() {
+        use crate::keeper;
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let (gone, here) = (Path::new("/mnt/photo-keeper-no-drive"), folder("no-drive"));
+        let away = |said: Option<String>| said.unwrap().contains("not mounted");
+
+        assert!(away(read_folder(gone).err()));
+        assert!(away(keeper::items(gone).err()));
+        assert!(away(keeper::check(gone, &stop, |_| {}).err()));
+        assert!(away(keeper::mirror(&here, gone, &stop, |_| {}).err()));
+        assert!(!gone.exists());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_that_takes_no_files_is_refused_before_an_import() {
+        assert!(refusal(Some(libc::EROFS)).unwrap().contains("read-only"));
+        assert_eq!(refusal(Some(libc::EIO)), None);
+
+        let dir = folder("sealed");
+        assert!(read_folder(&dir).is_ok());
+        // Root may write anywhere it is not read-only.
+        if unsafe { libc::geteuid() } != 0 {
+            assert!(
+                read_folder(Path::new("/etc"))
+                    .err()
+                    .unwrap()
+                    .contains("not allowed")
+            );
+        }
     }
 
     /// Half past midnight in Tokyo is the day before in UTC, and the day

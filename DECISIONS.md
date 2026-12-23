@@ -123,3 +123,12 @@ guess later. Add to it; do not rewrite history.
     through memory (`WEBKIT_GST_DISABLE_GL_SINK`), because the driver crashed
     the page, and gst-libav decodes before NVIDIA's decoder, which stopped at
     the first frame of HEVC. Both can be overruled from outside.
+
+22. **A library whose drive is not there is refused, not made anew.** On Linux
+    drives are mounted under `/run/media`, `/media` or `/mnt`. If the library or
+    the second copy is under one of those and nothing is mounted there, the app
+    says so and writes nothing, even if a folder of that name exists: it would
+    be on the system disk. A plain folder under `/mnt` is therefore refused
+    too. A folder on a drive mounted read-only is refused when it is chosen,
+    not at the first photo. Both are looked at again when the window is
+    clicked.

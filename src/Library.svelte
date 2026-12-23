@@ -41,10 +41,12 @@
     /// is not shown for folders that have changed since.
     let loaded = $state(0)
 
-    /// Read again only if a folder changed or a disk came or went.
+    /// Read again only if a folder changed, a disk came or went, or the last
+    /// read failed: the drive may be back.
     async function refresh() {
         const now = await invoke<Places>("library_places")
-        if (JSON.stringify(now) !== JSON.stringify(places)) await load()
+        if (failed || JSON.stringify(now) !== JSON.stringify(places))
+            await load()
     }
 
     async function load() {

@@ -44,6 +44,9 @@ instead. On Arch:
 sudo pacman -S --needed usbmuxd gst-plugins-good gst-libav
 ```
 
+To install it for yourself, without sudo: `scripts/install-linux.sh`. Run it again
+to update; `--uninstall` uninstalls the app.
+
 ## Changing how it looks
 
 Ask your AI assistant. It reads [AGENTS.md](AGENTS.md), which says what is safe

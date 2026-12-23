@@ -11,7 +11,7 @@ Rollport's history is in this repository, so its updates are merged.
 | What | Where |
 | --- | --- |
 | Checksums, the second copy, the check | `src-tauri/src/keeper.rs` |
-| Whether two folders are on one physical drive | `src-tauri/src/disks.rs` |
+| Whether two folders are on one physical drive, and whether a drive is mounted | `src-tauri/src/disks.rs` |
 | A whole file gets its name, never over another | `src-tauri/src/land.rs` |
 | Videos on Linux | `src-tauri/src/video.rs`, `src-tauri/tauri.linux.conf.json` |
 | The library window | `library.html`, `src/library.main.ts`, `src/Library.svelte`, `src/theme.css` |
@@ -25,9 +25,9 @@ Expect a conflict here, and keep both sides' intent.
 | File | Our change |
 | --- | --- |
 | `src-tauri/src/phone.rs` | `copy()` hashes what the phone sends and reads the file back (`landed_whole`) before naming it; names are given by `land.rs` instead of an empty file; `Proof` carries the checksum; `copy_all` records it first |
-| `src-tauri/src/library.rs` | `Imported`: the import record goes to the second copy |
+| `src-tauri/src/library.rs` | `Imported`: the import record goes to the second copy; `there` and `writable`: a folder whose drive is away or read-only is refused |
 | `src-tauri/src/lib.rs` | The library window and its commands; no import while a check runs; `UPDATES = false`; Help opens our README |
-| `src-tauri/src/state.rs` | The name in a report's details |
+| `src-tauri/src/state.rs` | The name in a report's details; a folder that could not be used is tried again (`retry_folder`) |
 | `src-tauri/tauri.conf.json` | Name, identifier, content rules for the library window, no updater address |
 | `src/lib/components/Footer.svelte` | "Photos & copies" button; no update switch |
 | `src/lib/flow.ts`, `flow.test.ts` | The words about deleting from the iPhone and about iCloud; `open_library`; `Question` comes from `src/lib/help.ts` |

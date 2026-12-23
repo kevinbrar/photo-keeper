@@ -1651,6 +1651,18 @@ impl State {
         (path, ticket)
     }
 
+    /// The folder in use, to read again if it could not be used: its drive may
+    /// be back. It stays as it is until the read says better.
+    pub fn retry_folder(&mut self) -> Option<FolderReading> {
+        match &self.folder {
+            Folder::Broken { path, .. } if !self.copying() && self.folder_ticket.is_none() => {
+                let path = path.clone();
+                Some(self.start_folder_reading(path))
+            }
+            _ => None,
+        }
+    }
+
     /// What a folder read found, dropped when a newer read or a copy came since.
     pub fn folder_read(
         &mut self,
@@ -2144,7 +2156,7 @@ impl State {
     /// and the read wins: another window may have changed them.
     fn land_folder(&mut self, path: &Path, read: Result<FolderFacts, String>) {
         let unsaved = match &self.folder {
-            Folder::Opening(on) if on == path => None,
+            Folder::Opening(on) | Folder::Broken { path: on, .. } if on == path => None,
             Folder::Known { path: on, facts } if on == path => Some(facts.settings.clone()),
             _ => return,
         };
@@ -3051,6 +3063,27 @@ mod tests {
         state.folder_read(later, Ok(folder(HashSet::from([already.clone()]))));
         state.folder_read(earlier, Ok(folder(HashSet::new())));
         assert!(state.folder.facts().unwrap().keys.contains(&already));
+    }
+
+    #[test]
+    fn a_broken_folder_is_used_once_its_drive_is_back() {
+        let mut state = state(vec![phone("a")]);
+        open(&mut state, folder(HashSet::new()));
+        assert!(state.retry_folder().is_none(), "nothing is wrong with it");
+
+        let reading = state.rescan().folder.unwrap();
+        state.folder_read(reading, Err("not mounted".into()));
+        assert!(matches!(&state.folder, Folder::Broken { .. }));
+
+        // Still away: still said, and asked again the next time.
+        let reading = state.retry_folder().unwrap();
+        state.folder_read(reading, Err("not mounted".into()));
+        assert!(matches!(&state.folder, Folder::Broken { .. }));
+
+        let reading = state.retry_folder().unwrap();
+        assert!(state.retry_folder().is_none(), "one read at a time");
+        state.folder_read(reading, Ok(folder(HashSet::new())));
+        assert!(state.folder.facts().is_some());
     }
 
     #[test]
