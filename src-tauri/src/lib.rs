@@ -994,7 +994,7 @@ enum Step {
     Actual,
 }
 
-/// Draw the page larger or smaller, and the window with it, and remember it.
+/// Draw the page larger or smaller, and remember it.
 fn zoom_by(app: &AppHandle, step: Step) {
     let Some(window) = app.get_webview_window("main") else {
         return;
@@ -1015,9 +1015,10 @@ fn zoom_by(app: &AppHandle, step: Step) {
     Remembered::change(app, |remembered| remembered.zoom = Some(zoom));
 }
 
-/// The window keeps the page's shape at every size: the page is zoomed and
-/// the window grows by the same factor, so the page still fills it exactly.
-/// A size the screen cannot hold is drawn at the largest step that fits.
+/// The page is zoomed, and the smallest size of the window grows by the same
+/// factor: the page always has the room it is drawn for. A window already
+/// larger keeps its size, as a tiled or maximized one must. A size the screen
+/// cannot hold is drawn at the largest step that fits.
 fn zoom_to(app: &AppHandle, window: &WebviewWindow, zoom: f64) -> f64 {
     let Some((width, height)) = app
         .config()
@@ -1050,8 +1051,25 @@ fn zoom_to(app: &AppHandle, window: &WebviewWindow, zoom: f64) -> f64 {
         .unwrap_or(1.0);
 
     let _ = window.set_zoom(zoom);
-    let _ = window.set_size(LogicalSize::new(width * zoom, height * zoom));
     *SHOWN.lock().unwrap_or_else(PoisonError::into_inner) = zoom;
+    // On Windows a new size, also a smallest one, takes a window out of
+    // maximized; one that fills the screen has the room anyway.
+    if cfg!(target_os = "windows") && window.is_maximized().unwrap_or(false) {
+        return zoom;
+    }
+
+    let least = LogicalSize::new(width * zoom, height * zoom);
+    let _ = window.set_min_size(Some(least));
+    // Not every system grows a window that is under its new smallest size.
+    if let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) {
+        let size = size.to_logical::<f64>(scale);
+        if size.width < least.width || size.height < least.height {
+            let _ = window.set_size(LogicalSize::new(
+                size.width.max(least.width),
+                size.height.max(least.height),
+            ));
+        }
+    }
     zoom
 }
 

@@ -144,7 +144,10 @@
     <header
         class="flex shrink-0 items-center gap-3 border-b border-line bg-subtle px-4 py-2.5"
     >
-        <div role="tablist" class="flex gap-1 rounded-xl bg-element p-1">
+        <div
+            role="tablist"
+            class="flex shrink-0 gap-1 rounded-xl bg-element p-1"
+        >
             {#each [["photos", "Photos"], ["check", "Check copies"]] as [id, label] (id)}
                 <button
                     type="button"

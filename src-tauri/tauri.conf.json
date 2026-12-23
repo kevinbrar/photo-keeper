@@ -14,9 +14,10 @@
             {
                 "title": "Photo Keeper",
                 "width": 400,
-                "height": 560,
+                "height": 600,
+                "minWidth": 400,
+                "minHeight": 600,
                 "titleBarStyle": "Transparent",
-                "resizable": false,
                 "visible": false
             }
         ],

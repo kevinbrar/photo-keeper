@@ -25,10 +25,10 @@
 <div
     data-stage
     tabindex="-1"
-    class="flex min-h-0 grow flex-col items-center px-8 text-center outline-none"
+    class="flex min-h-0 grow flex-col items-center overflow-y-auto px-8 text-center outline-none"
 >
     <div class="min-h-6 shrink-1 grow-0 basis-[28px]"></div>
-    <div class="my-auto flex w-full shrink-0 flex-col items-center">
+    <div class="my-auto flex w-full max-w-md shrink-0 flex-col items-center">
         <Prompt said={view.said}>
             {#if view.offer?.suggested}
                 <!-- The folder to take: the suggested one, or one picked here or

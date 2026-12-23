@@ -161,7 +161,7 @@ pub async fn walk(app: &AppHandle, udid: &str, ticket: u64) -> Result<Walked, Ne
     let mut copied = Pulled::default();
     let photos_done = AtomicBool::new(false);
 
-    let ((walked, walking), (known, dating)) = tokio::join!(
+    let ((walked, walking), (photos, dating)) = tokio::join!(
         async {
             let walked = walk_dcim(app, udid, ticket).await;
             let walking = started.elapsed();
@@ -176,9 +176,9 @@ pub async fn walk(app: &AppHandle, udid: &str, ticket: u64) -> Result<Walked, Ne
             (walked, walking)
         },
         async {
-            let known = photos(udid, ticket, &wanted, &mut copied).await;
+            let read = photos(udid, ticket, &wanted, &mut copied).await;
             photos_done.store(true, Ordering::Relaxed);
-            (known, started.elapsed())
+            (read, started.elapsed())
         }
     );
     // Only opening a connection says the phone is locked: a question on one
@@ -193,10 +193,12 @@ pub async fn walk(app: &AppHandle, udid: &str, ticket: u64) -> Result<Walked, Ne
 
     // Keep counting what was found in /DCIM even after Photos rules files out.
     let seen = media.len();
-    let (undated, favorites_available) = match &known {
-        Ok((known, available)) => {
-            settle(&mut media, known);
-            (None, *available)
+    // Before Photos rules any out: what it lists beyond these is not here.
+    let mut here: HashSet<String> = media.iter().map(|file| file.path.clone()).collect();
+    let (undated, favorites_available) = match &photos {
+        Ok(photos) => {
+            settle(&mut media, &photos.known);
+            (None, photos.favorites_available)
         }
         Err(Need::Unlock) => return Err(Need::Unlock),
         Err(_) if locked().await => return Err(Need::Unlock),
@@ -209,7 +211,8 @@ pub async fn walk(app: &AppHandle, udid: &str, ticket: u64) -> Result<Walked, Ne
         }
     };
 
-    let known = known.as_ref().ok().map(|(files, _)| files);
+    let photos = photos.ok();
+    let known = photos.as_ref().map(|photos| &photos.known);
     mark_live_videos(&mut media, known);
 
     // Edits and iCloud's originals are files of their own outside /DCIM.
@@ -232,9 +235,24 @@ pub async fn walk(app: &AppHandle, udid: &str, ticket: u64) -> Result<Walked, Ne
                 &format!("cannot read the edits or iCloud's originals: {reason}"),
             );
         }
+        here.extend(found.iter().map(|file| file.path.clone()));
         media.extend(found);
         missed = unread;
     }
+    // Unknown is not none: the window says so.
+    let away = photos.as_ref().and_then(|photos| {
+        let gone = gone(&photos.known, &here, missed);
+        crate::note(
+            app,
+            &match &photos.elsewhere {
+                Ok(elsewhere) => format!(
+                    "Photos shows {gone} without a file on the phone, and {elsewhere} more as iCloud's"
+                ),
+                Err(reason) => format!("cannot count what is only in iCloud: {reason}"),
+            },
+        );
+        photos.elsewhere.as_ref().ok().map(|count| count + gone)
+    });
 
     // How long each part took, so a slow reading can be told apart in a log,
     // and which files it found, so two readings of one phone can be compared.
@@ -265,8 +283,31 @@ pub async fn walk(app: &AppHandle, udid: &str, ticket: u64) -> Result<Walked, Ne
         media,
         undated,
         missed,
+        away,
         favorites_available,
     })
+}
+
+/// How many photos and videos Photos shows whose file is not among those
+/// found on the phone: iCloud keeps the original, and the phone a small
+/// picture of it. A file the walk does not look for, by its extension, is not
+/// counted, and neither is a photo the phone has not finished; see `settle`.
+/// With some `missed`, iCloud's originals not found may be ones that could not
+/// be asked about. Those are said to be missed, and none is said to be gone.
+fn gone(known: &HashMap<String, Known>, here: &HashSet<String>, missed: usize) -> usize {
+    let stems: HashSet<String> = here.iter().map(|path| stem(path)).collect();
+    known
+        .iter()
+        .filter(|(path, known)| match known {
+            Known::Taken { .. } => {
+                extension(path).is_some_and(|extension| MEDIA.contains(&extension.as_str()))
+                    && !stems.contains(&format!("{}d", stem(path)))
+            }
+            Known::Kept { .. } => missed == 0,
+            Known::Unshown => false,
+        })
+        .filter(|(path, _)| !here.contains(*path))
+        .count()
 }
 
 /// What `call` answers, or None when the file or folder is not on the phone.
@@ -628,14 +669,23 @@ struct Pulled {
 /// the files are then dated by when they were written.
 const BUSY: Duration = Duration::from_secs(60);
 
-/// What Photos knows about each file by its path on the phone, and whether
-/// it identified favorites.
+/// Photos' record: what it knows about each file by its path on the phone,
+/// whether it identified favorites, and how many photos and videos it says
+/// are iCloud's, without an original here. Failing to count those costs
+/// nothing else of the record.
+struct Photos {
+    known: HashMap<String, Known>,
+    favorites_available: bool,
+    elsewhere: Result<usize, String>,
+}
+
+/// Fetch a copy of Photos' record and read it.
 async fn photos(
     udid: &str,
     ticket: u64,
     wanted: &(dyn Fn() -> bool + Sync),
     copied: &mut Pulled,
-) -> Result<(HashMap<String, Known>, bool), Need> {
+) -> Result<Photos, Need> {
     let scratch =
         std::env::temp_dir().join(format!("rollport-photos-{}-{ticket}", std::process::id()));
 
@@ -703,7 +753,13 @@ async fn photos(
 
             let after = moments(&mut afc).await;
             if after == before {
-                return Ok(read_photos(&db).doing("cannot read Photos.sqlite")?);
+                let (known, favorites_available) =
+                    read_photos(&db).doing("cannot read Photos.sqlite")?;
+                return Ok(Photos {
+                    known,
+                    favorites_available,
+                    elsewhere: read_elsewhere(&db).map_err(|e| e.to_string()),
+                });
             }
             kept = (after[0] == before[0]).then_some(before[0]);
         }
@@ -796,6 +852,45 @@ async fn pull(
     within("cannot close it", file.close()).await?;
 
     read
+}
+
+/// How many photos and videos Photos shows from iCloud's store, taken on
+/// another device, that it does not say are on this phone: the rows
+/// `read_photos` leaves out, so no import takes them, wherever they are. Not those synced from a computer, nor what other
+/// people share.
+fn read_elsewhere(path: &Path) -> rusqlite::Result<usize> {
+    let db =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let columns = |table: &str| -> rusqlite::Result<HashSet<String>> {
+        db.prepare(&format!("PRAGMA table_info({table})"))?
+            .query_map([], |row| row.get(1))?
+            .collect()
+    };
+    let mut table = "ZASSET";
+    let mut asset = columns(table)?;
+    if asset.is_empty() {
+        table = "ZGENERICASSET";
+        asset = columns(table)?;
+    }
+    let a = |name: &'static str| if asset.contains(name) { name } else { "NULL" };
+
+    db.query_row(
+        &format!(
+            "SELECT COUNT(*) FROM {table}
+             WHERE (ZDIRECTORY LIKE 'PhotoData/CPLAssets%' OR ZDIRECTORY LIKE 'CPLAssets%')
+               AND ZFILENAME IS NOT NULL
+               AND COALESCE({}, 0) != 1
+               AND COALESCE({}, 0) = 0
+               AND NOT ({} IS NOT NULL AND COALESCE({}, 0) != 0)",
+            a("ZCLOUDLOCALSTATE"),
+            a("ZTRASHEDSTATE"),
+            a("ZAVALANCHEUUID"),
+            a("ZVISIBILITYSTATE"),
+        ),
+        [],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|count| usize::try_from(count).unwrap_or(0))
 }
 
 /// Photos.sqlite holds a row per photo or film, under the folder and name it
@@ -1646,6 +1741,8 @@ impl<'a> Tally<'a> {
             // thousand, so what it was is reported at the end of the run.
             trouble: (!self.lost.is_empty()).then_some(Trouble(self.lost)),
             // Written by whoever started the run, who knows what it ran on.
+            range: crate::state::Range::Everything,
+            away: None,
             name: String::new(),
             details: String::new(),
         }
@@ -3271,6 +3368,66 @@ mod tests {
         assert_eq!(known.len(), 2);
     }
 
+    /// With "Optimize iPhone Storage" Photos lists the whole library while the
+    /// phone holds the newest of it. What is not here is counted, so the window
+    /// never calls 302 of 5,000 the whole.
+    #[test]
+    fn photos_only_in_icloud_are_counted() {
+        let dir = std::env::temp_dir().join(format!("rollport-away-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Photos.sqlite");
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE ZASSET (Z_PK INTEGER PRIMARY KEY, ZDIRECTORY VARCHAR,
+                     ZFILENAME VARCHAR, ZCLOUDLOCALSTATE INTEGER, ZTRASHEDSTATE INTEGER,
+                     ZAVALANCHEUUID VARCHAR, ZVISIBILITYSTATE INTEGER, ZHIDDEN INTEGER);
+                 CREATE TABLE ZADDITIONALASSETATTRIBUTES (Z_PK INTEGER PRIMARY KEY);
+                 INSERT INTO ZASSET VALUES
+                     -- Taken here: one on the phone, two whose files have gone.
+                     (1, 'DCIM/100APPLE', 'IMG_0001.HEIC', 1, 0, NULL, 0, 0),
+                     (2, 'DCIM/100APPLE', 'IMG_0002.HEIC', 1, 0, NULL, 0, 0),
+                     (3, 'DCIM/100APPLE', 'IMG_0003.MOV', 1, 0, NULL, 0, 1),
+                     -- Not shown: Recently Deleted, and a frame nobody picked.
+                     (4, 'DCIM/100APPLE', 'IMG_0004.HEIC', 1, 1, NULL, 0, 0),
+                     (5, 'DCIM/100APPLE', 'IMG_0005.HEIC', 1, 0, 'b', 2, 0),
+                     -- Being finished: the phone has IMG_0006d.HEIC.
+                     (6, 'DCIM/100APPLE', 'IMG_0006.HEIC', 0, 0, NULL, 0, 0),
+                     -- Not a file the walk looks for: nothing is known of it.
+                     (7, 'DCIM/100APPLE', 'IMG_0007.XYZ', 1, 0, NULL, 0, 0),
+                     -- From another device: here, said to be here and gone,
+                     -- in iCloud only, and in iCloud's Recently Deleted.
+                     (8, 'PhotoData/CPLAssets/group1', 'A.JPG', 1, 0, NULL, 0, 0),
+                     (9, 'PhotoData/CPLAssets/group1', 'B.JPG', 1, 0, NULL, 0, 0),
+                     (10, 'CPLAssets/group2', 'C.JPG', 0, 0, NULL, 0, 0),
+                     (11, 'PhotoData/CPLAssets/group2', 'D.JPG', NULL, 0, NULL, 0, 0),
+                     (12, 'PhotoData/CPLAssets/group2', 'E.JPG', 0, 1, NULL, 0, 0),
+                     -- Synced from a computer, and shared by somebody else.
+                     (13, 'PhotoData/Sync/100SYNCD', 'F.JPG', 0, 0, NULL, 0, 0),
+                     (14, 'PhotoData/CloudSharedAssets/1', 'G.JPG', 0, 0, NULL, 0, 0);",
+            )
+            .unwrap();
+
+        let (known, _) = read_photos(&path).unwrap();
+        let elsewhere = read_elsewhere(&path).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+
+        let here: HashSet<String> = [
+            "/DCIM/100APPLE/IMG_0001.HEIC",
+            "/DCIM/100APPLE/IMG_0006d.HEIC",
+            "/PhotoData/CPLAssets/group1/A.JPG",
+        ]
+        .map(String::from)
+        .into();
+        // C and D.
+        assert_eq!(elsewhere, 2);
+        // IMG_0002, IMG_0003 and B.
+        assert_eq!(gone(&known, &here, 0), 3);
+        // The phone stopped answering: B may be there.
+        assert_eq!(gone(&known, &here, 1), 2);
+    }
+
     /// An original from a Mac or an app can have a name no Windows folder
     /// holds. It is imported under the nearest name that works; before, the
     /// import ended at it, every time, with every original after it.
@@ -3616,7 +3773,7 @@ mod tests {
             .udid;
 
         let started = Instant::now();
-        let (known, _) = photos(&udid, 0, &|| true, &mut Pulled::default())
+        let Photos { known, .. } = photos(&udid, 0, &|| true, &mut Pulled::default())
             .await
             .unwrap();
         let unshown = known.values().filter(|k| **k == Known::Unshown).count();

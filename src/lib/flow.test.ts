@@ -17,6 +17,7 @@ import {
     places,
     since,
     size,
+    span,
     type Batch,
     type Device,
     type Takes,
@@ -56,6 +57,7 @@ const read = (
     new: batch(fresh, bytes),
     undated,
     missed,
+    away: 0,
     counts: kinds(fresh),
     hidden: 0,
 })
@@ -91,6 +93,8 @@ const finished = (changes: Partial<Report> = {}): Flow["run"] =>
         udid: phone.udid,
         name: phone.name,
         details: "",
+        range: { range: "everything" },
+        away: 0,
         ...changes,
     }) as Flow["run"]
 
@@ -529,6 +533,28 @@ describe("the date ranges in words", () => {
         assert.equal(when({ range: "everything" }), "Any date")
         assert.equal(when({ range: "last", days: 7 }), "Last 7 days")
         assert.equal(when({ range: "last", days: 365 }), "Last 12 months")
+    })
+
+    test("the ready screen says which dates it is about to import", () => {
+        const dates = (range: Flow["range"]) => {
+            const shown = screen(flow({ roll: read(3), range }))
+            assert.ok(shown.screen === "ready")
+            return shown.dates
+        }
+        assert.equal(dates({ range: "everything" }), "Taken on any date")
+        assert.equal(
+            dates({ range: "last", days: 7 }),
+            "Taken in the last 7 days",
+        )
+        assert.equal(
+            dates({ range: "last", days: 365 }),
+            "Taken in the last 12 months",
+        )
+        const two = { from: "2026-09-04", to: "2026-09-11" }
+        assert.equal(
+            dates({ range: "between", ...two }),
+            `Taken ${span(two.from, two.to)}`,
+        )
     })
 })
 
@@ -1074,5 +1100,72 @@ describe("what Rust really sends", () => {
             "done",
         ])
             assert.ok(shown.has(name as Screen["screen"]), name)
+    })
+})
+
+describe("photos whose originals are not on the iPhone", () => {
+    const away = (n: number, fresh = 0) => ({ ...read(fresh), away: n })
+
+    test("nothing new is not called up to date, and the number is said", () => {
+        const shown = screen(flow({ roll: away(4120) }))
+        assert.ok(shown.screen === "current")
+        assert.doesNotMatch(shown.title, /up to date/i)
+        assert.match(shown.away ?? "", /^4,?120 more .* are not copied/)
+    })
+
+    test("a filter that leaves photos out does not speak for the iPhone", () => {
+        const shown = screen(
+            flow({ roll: away(4120), range: { range: "last", days: 7 } }),
+        )
+        assert.ok(shown.screen === "current")
+        assert.doesNotMatch(shown.title, /iPhone|up to date/i)
+    })
+
+    test("not counted is not none", () => {
+        const roll = { ...read(0), away: null }
+        const shown = screen(flow({ roll }))
+        assert.ok(shown.screen === "current")
+        assert.doesNotMatch(shown.title, /up to date/i)
+        assert.match(shown.away ?? "", /may hold more in iCloud/)
+    })
+
+    test("a report says its own dates and count, also with the phone gone", () => {
+        const run = finished({ range: { range: "last", days: 7 }, away: 4120 })
+        const shown = done(flow({ run, source: missing, roll: null }))
+        assert.equal(shown.dates, "Taken in the last 7 days")
+        assert.match(shown.away ?? "", /^4,?120 more/)
+    })
+
+    test("a network folder's note does not hide it", () => {
+        const shown = screen(
+            flow({ roll: away(9, 3), folder: folder({ network: true }) }),
+        )
+        assert.ok(shown.screen === "ready")
+        assert.match(shown.warning?.text ?? "", /^9 more .* network drive/)
+    })
+
+    test("with none elsewhere it is up to date", () => {
+        const shown = screen(flow({ roll: away(0) }))
+        assert.ok(shown.screen === "current")
+        assert.equal(shown.title, "Up to date")
+        assert.equal(shown.away, null)
+    })
+
+    test("a report of an import says it too", () => {
+        const shown = done(flow({ run: finished(), roll: away(1) }))
+        assert.match(shown.away ?? "", /^1 more .* is not copied/)
+    })
+
+    test("before Import it is a note, behind a disk that is too small", () => {
+        const shown = screen(flow({ roll: away(4120, 3) }))
+        assert.ok(shown.screen === "ready")
+        assert.equal(shown.warning?.tone, "note")
+        assert.match(shown.warning?.text ?? "", /more in Photos are not copied/)
+
+        const full = screen(
+            flow({ roll: away(4120, 3), folder: folder({ free: 1 }) }),
+        )
+        assert.ok(full.screen === "ready")
+        assert.equal(full.warning?.tone, "space")
     })
 })

@@ -413,6 +413,10 @@ pub struct Walked {
     /// Edits and iCloud originals Photos lists that could not be read.
     /// They are still on the phone, and a later reading may get them.
     pub missed: usize,
+    /// Photos and videos Photos shows that no import from this phone takes:
+    /// their originals are most likely only in iCloud. None when they could
+    /// not be counted.
+    pub away: Option<usize>,
     /// Photos can tell us dates without saying which files are favorites.
     pub favorites_available: bool,
 }
@@ -936,6 +940,8 @@ impl Report {
             newest: Vec::new(),
             udid: udid.to_string(),
             name: String::new(),
+            range: Range::Everything,
+            away: None,
             details: String::new(),
         }
     }
@@ -978,6 +984,11 @@ pub enum Run {
         /// time the report lands.
         #[serde(skip)]
         name: String,
+        /// The dates it takes, and what it could not: for the report too.
+        #[serde(skip)]
+        range: Range,
+        #[serde(skip)]
+        away: Option<usize>,
     },
     Finished(Report),
 }
@@ -1005,17 +1016,26 @@ pub struct Report {
     /// That phone's name, so a report waiting for it can ask for it by name
     /// once it has left.
     pub name: String,
+    /// The dates it was asked for, and `Walked::away` as it began. The phone
+    /// may have left, and its camera roll with it.
+    pub range: Range,
+    pub away: Option<usize>,
 }
 
-/// What a run's details start with: what ran, on what, and where the dates
-/// came from.
-fn about(ios: &str, undated: Option<&str>) -> String {
+/// What a run's details start with: what ran, on what, where the dates came
+/// from, and the date range that was asked for.
+fn about(ios: &str, undated: Option<&str>, range: Range) -> String {
     let dates = match undated {
         None => "from Photos".to_string(),
         Some(reason) => format!("from the files, as Photos could not be read: {reason}"),
     };
+    let taken = match range {
+        Range::Everything => "any date".to_string(),
+        Range::Last { days } => format!("the last {days} days"),
+        Range::Between { from, to } => format!("{from} to {to}"),
+    };
     format!(
-        "Photo Keeper {} on {} {}, iPhone with iOS {ios}\nDates: {dates}\n",
+        "Photo Keeper {} on {} {}, iPhone with iOS {ios}\nDates: {dates}\nTaken: {taken}\n",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH,
@@ -1202,6 +1222,9 @@ pub enum RollView {
         /// Edits and iCloud originals that could not be read: Up to date
         /// cannot be said while they may be on the phone.
         missed: usize,
+        /// Photos and videos Photos shows that are not here to be copied, of
+        /// any date and kind; none when they could not be counted.
+        away: Option<usize>,
         /// New files of each kind in the range, whatever the folder takes:
         /// what each choice under Media types would add. Edits are counted
         /// with their photo.
@@ -1330,6 +1353,12 @@ pub struct State {
     pub run: Option<Run>,
     pub folder: Folder,
     pub range: Range,
+    /// The range each phone was given, by udid, until the app closes: a loose
+    /// cable, or another phone in between, must not lose it unsaid and import
+    /// everything. `range` is the one of the phone the window is about.
+    ranges: HashMap<String, Range>,
+    /// A range chosen with no phone in sight: for the first that comes.
+    unclaimed: Option<Range>,
     pub favorites_only: bool,
     /// The folder each phone imports into, by `phone_key`. Taking a phone
     /// opens its folder; one never seen is offered the folder in use.
@@ -1366,6 +1395,8 @@ impl State {
                 None => Folder::Unset { suggested },
             },
             range: Range::Everything,
+            ranges: HashMap::new(),
+            unclaimed: None,
             favorites_only: false,
             folders,
             update: None,
@@ -1539,7 +1570,7 @@ impl State {
         Some(path)
     }
 
-    /// How far back to reach, for this run only.
+    /// How far back to reach, until the app is closed or another phone taken.
     /// Two days typed the wrong way round are the days between them: the
     /// date fields do not stop a typed date.
     pub fn set_range(&mut self, range: Range) {
@@ -1547,6 +1578,13 @@ impl State {
             self.range = match range {
                 Range::Between { from, to } if from > to => Range::Between { from: to, to: from },
                 range => range,
+            };
+            // The phone in the window may still be locked, and not ours yet.
+            match self.chosen().map(|device| device.udid().to_string()) {
+                Some(udid) => {
+                    self.ranges.insert(udid, self.range);
+                }
+                None => self.unclaimed = Some(self.range),
             }
         }
     }
@@ -1619,6 +1657,12 @@ impl State {
             self.phone = None;
         }
 
+        // Before `then` takes a phone: one still locked is shown with its own.
+        // Not during a copy, whose report says the range it had.
+        if let Some(udid) = self.chosen().map(|device| device.udid().to_string()) {
+            self.claim_range(&udid);
+        }
+
         self.then(None)
     }
 
@@ -1675,15 +1719,20 @@ impl State {
         }
     }
 
+    /// The window is about this phone now, and so is the range.
+    fn claim_range(&mut self, udid: &str) {
+        if let Some(range) = self.unclaimed.take() {
+            self.ranges.insert(udid.to_string(), range);
+        }
+        self.range = self.ranges.get(udid).copied().unwrap_or(Range::Everything);
+    }
+
     /// From now on we are on this phone, and on its folder. A phone never
     /// imported is offered the folder in use, unless no phone has a folder
     /// yet: then the folder in use is everybody's.
     /// Answers the folder to read.
     fn take(&mut self, udid: String) -> Option<PathBuf> {
-        // Only the report of this phone carries its date range on into Continue.
-        if !matches!(&self.run, Some(Run::Finished(report)) if report.udid == udid) {
-            self.range = Range::Everything;
-        }
+        self.claim_range(&udid);
 
         let key = phone_key(&udid);
         // A folder chosen by hand a moment ago is this phone's from now on.
@@ -2051,9 +2100,10 @@ impl State {
             settings: facts.settings.clone(),
             cancel: Arc::new(AtomicBool::new(false)),
             media,
-            about: about(version, walked.undated.as_deref()),
+            about: about(version, walked.undated.as_deref(), self.range),
         };
         let name = name.clone();
+        let away = walked.away;
 
         // The phone imports into this folder from now on.
         self.folders
@@ -2074,6 +2124,8 @@ impl State {
             },
             cancel: import.cancel.clone(),
             name,
+            range: self.range,
+            away,
         });
 
         Some(import)
@@ -2107,9 +2159,16 @@ impl State {
                 End::Done => report.trouble.is_some(),
                 _ => false,
             };
-        let name = match &self.run {
-            Some(Run::Copying { name, .. }) => name.clone(),
-            _ => String::new(),
+        let (name, range, away) = match &self.run {
+            Some(Run::Copying {
+                name, range, away, ..
+            }) => (name.clone(), *range, *away),
+            _ => (String::new(), Range::Everything, None),
+        };
+        let report = Report {
+            range,
+            away,
+            ..report
         };
         let report = if unplugged {
             Report {
@@ -2311,6 +2370,7 @@ impl State {
             undated,
             favorites_available: walked.favorites_available,
             missed: walked.missed,
+            away: walked.away,
             counts: counts(
                 fresh
                     .iter()
@@ -2394,7 +2454,11 @@ mod tests {
             ])),
             ..finished()
         }
-        .described(&about("26.0", Some("Photos.sqlite: cannot open it")));
+        .described(&about(
+            "26.0",
+            Some("Photos.sqlite: cannot open it"),
+            Range::Last { days: 7 },
+        ));
 
         let details = report.details;
         assert!(details.contains("iPhone with iOS 26.0\n"));
@@ -2403,6 +2467,7 @@ mod tests {
             lines,
             [
                 "Dates: from the files, as Photos could not be read: Photos.sqlite: cannot open it",
+                "Taken: the last 7 days",
                 "Ended: stopped",
                 "Imported: 3",
                 "Not copied: 2",
@@ -2786,6 +2851,122 @@ mod tests {
         replugged.heard(listed(vec![phone("a")]));
         assert_eq!(on(&replugged), Some("a"));
         assert!(replugged.range == week);
+    }
+
+    /// A loose cable, or a range chosen while the phone was still locked, must
+    /// not quietly turn "the last 7 days" into the whole camera roll.
+    #[test]
+    fn a_range_outlasts_a_cable_pulled_and_a_phone_not_ready_yet() {
+        let week = Range::Last { days: 7 };
+
+        let mut loose = state(vec![phone("a")]);
+        loose.set_range(week);
+        loose.heard(listed(vec![]));
+        loose.heard(listed(vec![phone("a")]));
+        assert_eq!(on(&loose), Some("a"));
+        assert!(loose.range == week);
+
+        let mut locked = state(vec![waiting("a", Need::Unlock)]);
+        locked.set_range(week);
+        locked.heard(listed(vec![phone("a")]));
+        assert_eq!(on(&locked), Some("a"));
+        assert!(locked.range == week);
+
+        // It was for that phone, and no other.
+        locked.heard(listed(vec![phone("b")]));
+        assert_eq!(on(&locked), Some("b"));
+        assert!(locked.range == Range::Everything);
+
+        // And not for a phone it was never chosen for, after one was pulled.
+        let mut other = state(vec![phone("a")]);
+        other.set_range(week);
+        other.heard(listed(vec![]));
+        other.heard(listed(vec![phone("b")]));
+        assert!(other.range == Range::Everything);
+
+        // Chosen while no phone was there, it is for whichever comes.
+        other.heard(listed(vec![]));
+        other.set_range(week);
+        other.heard(listed(vec![phone("c")]));
+        assert!(other.range == week);
+
+        // Another phone taken in between: the first still has its own.
+        let mut between = state(vec![phone("a"), phone("b")]);
+        between.set_range(week);
+        between.heard(listed(vec![phone("b")]));
+        assert_eq!(on(&between), Some("b"));
+        assert!(between.range == Range::Everything);
+        between.heard(listed(vec![phone("a"), phone("b")]));
+        between.choose_device("a".into());
+        assert!(between.range == week);
+
+        // Chosen for a locked phone in the window, and another is ready first.
+        let both = |b| vec![waiting("a", Need::Unlock), b];
+        let mut first = state(both(waiting("b", Need::Unlock)));
+        first.set_range(week);
+        first.heard(listed(both(phone("b"))));
+        assert_eq!(on(&first), Some("b"));
+        assert!(first.range == Range::Everything);
+    }
+
+    /// The report says the dates it took and what was not here to take, also
+    /// once the phone, and its camera roll, have gone.
+    #[test]
+    fn a_report_keeps_its_dates_and_what_was_away() {
+        let mut state = state(vec![phone("a")]);
+        open(&mut state, folder(HashSet::new()));
+        let everything = Range::Between {
+            from: chrono::NaiveDate::from_ymd_opt(2000, 1, 1).unwrap(),
+            to: chrono::NaiveDate::from_ymd_opt(2100, 1, 1).unwrap(),
+        };
+        state.set_range(everything);
+        let at = ticket(&state);
+        let roll = vec![media("/DCIM/100APPLE/IMG_0001.HEIC", 1)];
+        state.roll_read(
+            at,
+            Ok(Walked {
+                away: Some(4120),
+                ..walked(roll)
+            }),
+        );
+        assert!(state.start_import().is_some());
+        state.heard(listed(vec![]));
+        state.copied(
+            finished(),
+            "",
+            Path::new("/tmp/x"),
+            Ok(folder(HashSet::new())),
+        );
+        let Some(Run::Finished(report)) = &state.run else {
+            panic!("no report");
+        };
+        assert!(report.range == everything);
+        assert_eq!(report.away, Some(4120));
+    }
+
+    /// The range goes by the day a photo was taken, as its name does, and never
+    /// by the day its file was last written on the phone.
+    #[test]
+    fn a_range_goes_by_the_day_taken_not_the_day_written() {
+        let now = chrono::Local::now().fixed_offset();
+        let long_ago = now - chrono::Duration::days(60);
+        let file = |path: &str,
+                    taken: chrono::DateTime<chrono::FixedOffset>,
+                    written: chrono::DateTime<chrono::FixedOffset>| Media {
+            taken,
+            mtime: written.naive_utc(),
+            ..media(path, 1)
+        };
+        let roll = [
+            file("/DCIM/100APPLE/EDITED_TODAY.HEIC", long_ago, now),
+            file("/DCIM/100APPLE/TAKEN_TODAY.HEIC", now, long_ago),
+        ];
+
+        let none = HashSet::new();
+        let taken: Vec<&str> = wanted(&roll, Takes::EVERYTHING, Range::Last { days: 7 }, &none)
+            .map(|file| file.name.as_str())
+            .collect();
+        assert_eq!(taken, ["TAKEN_TODAY.HEIC"]);
     }
 
     /// Only favorites lasts until quit, even when chosen before connecting.
@@ -3178,6 +3359,7 @@ mod tests {
             media,
             undated: None,
             missed: 0,
+            away: Some(0),
             favorites_available: true,
         }
     }
@@ -3186,6 +3368,7 @@ mod tests {
     fn unread_photos(media: Vec<Media>) -> Walked {
         Walked {
             undated: Some("Photos.sqlite is missing".into()),
+            away: None,
             favorites_available: false,
             ..walked(media)
         }
@@ -3217,6 +3400,8 @@ mod tests {
             trouble: None,
             newest: Vec::new(),
             udid: "a".into(),
+            range: Range::Everything,
+            away: None,
             name: String::new(),
             details: String::new(),
         }
@@ -4427,6 +4612,18 @@ mod tests {
             }),
         );
         samples.push(missed);
+
+        let mut away = state(vec![phone("a")]);
+        open(&mut away, folder(HashSet::new()));
+        let at = ticket(&away);
+        away.roll_read(
+            at,
+            Ok(Walked {
+                away: Some(4120),
+                ..walked(roll())
+            }),
+        );
+        samples.push(away);
 
         let mut offered = ready(None);
         offered.found("9.9.9".into(), true);
