@@ -795,6 +795,7 @@
                             <Reason reason={view.reason} />
                         {/if}
                         {@render away(view.away)}
+                        {@render held(view.held)}
                         {#if view.badge === "done"}
                             {@render icloud()}
                         {/if}
@@ -860,6 +861,7 @@
                             {view.detail}
                         </p>
                         {@render away(view.away)}
+                        {@render held(view.held)}
                         <div class="mt-6 flex items-center gap-2">
                             <Button
                                 variant="secondary"
@@ -904,6 +906,16 @@
                         {/if}
                     </p>
                 {/if}
+                {#if view.screen === "ready" && view.held}
+                    <!-- Close under a warning, to be seen in the smallest window. -->
+                    <p
+                        class="text-sm text-balance text-muted {view.warning
+                            ? '-mt-2'
+                            : 'mt-4'} mb-2"
+                    >
+                        {view.held}
+                    </p>
+                {/if}
             </div>
         </div>
     </div>
@@ -913,6 +925,15 @@
 {#snippet away(text: string | null)}
     {#if text}
         <p class="mt-3 text-sm font-medium text-balance text-orange-11">
+            {text}
+        </p>
+    {/if}
+{/snippet}
+
+<!-- Left on the iPhone on purpose: said quietly, as nothing went wrong. -->
+{#snippet held(text: string | null)}
+    {#if text}
+        <p class="mt-3 text-sm text-balance text-muted">
             {text}
         </p>
     {/if}

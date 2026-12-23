@@ -1325,6 +1325,7 @@ export const SENT = [
         "screenshots": 0,
         "videos": 1
       },
+      "deleted": null,
       "favoritesAvailable": false,
       "hidden": 1,
       "missed": 0,
@@ -1453,6 +1454,7 @@ export const SENT = [
         "screenshots": 0,
         "videos": 1
       },
+      "deleted": 0,
       "favoritesAvailable": true,
       "hidden": 0,
       "missed": 0,
@@ -1596,6 +1598,7 @@ export const SENT = [
         "screenshots": 0,
         "videos": 0
       },
+      "deleted": 0,
       "favoritesAvailable": true,
       "hidden": 0,
       "missed": 0,
@@ -1696,8 +1699,10 @@ export const SENT = [
     "run": {
       "away": 0,
       "bytes": 1,
+      "deleted": 0,
       "details": "Ended: done\nImported: 12\nNot copied: 0\n",
       "end": "done",
+      "hidden": 1,
       "imported": 12,
       "name": "iPhone",
       "newest": [
@@ -1821,6 +1826,7 @@ export const SENT = [
         "screenshots": 0,
         "videos": 1
       },
+      "deleted": null,
       "favoritesAvailable": false,
       "hidden": 1,
       "missed": 0,
@@ -1980,6 +1986,7 @@ export const SENT = [
         "screenshots": 0,
         "videos": 1
       },
+      "deleted": 0,
       "favoritesAvailable": true,
       "hidden": 1,
       "missed": 2,
@@ -2139,6 +2146,7 @@ export const SENT = [
         "screenshots": 0,
         "videos": 1
       },
+      "deleted": 1250,
       "favoritesAvailable": true,
       "hidden": 1,
       "missed": 0,
@@ -2298,6 +2306,7 @@ export const SENT = [
         "screenshots": 0,
         "videos": 1
       },
+      "deleted": 0,
       "favoritesAvailable": true,
       "hidden": 1,
       "missed": 0,
@@ -2460,6 +2469,7 @@ export const SENT = [
         "screenshots": 0,
         "videos": 1
       },
+      "deleted": 0,
       "favoritesAvailable": true,
       "hidden": 1,
       "missed": 0,
@@ -2624,6 +2634,7 @@ export const SENT = [
         "screenshots": 0,
         "videos": 1
       },
+      "deleted": 0,
       "favoritesAvailable": true,
       "hidden": 1,
       "missed": 0,
@@ -2786,6 +2797,7 @@ export const SENT = [
         "screenshots": 0,
         "videos": 1
       },
+      "deleted": 0,
       "favoritesAvailable": true,
       "hidden": 1,
       "missed": 0,
@@ -2949,6 +2961,7 @@ export const SENT = [
         "screenshots": 0,
         "videos": 1
       },
+      "deleted": 0,
       "favoritesAvailable": true,
       "hidden": 1,
       "missed": 0,
@@ -3078,8 +3091,10 @@ export const SENT = [
     "run": {
       "away": 0,
       "bytes": 1,
+      "deleted": 0,
       "details": "Ended: done\nImported: 10\nNot copied: 2\n  a file: the copy stopped unexpectedly\n  IMG_0002.MOV: timed out\n",
       "end": "done",
+      "hidden": 1,
       "imported": 10,
       "name": "iPhone",
       "newest": [],
@@ -3292,6 +3307,7 @@ export const SENT = [
         "screenshots": 0,
         "videos": 1
       },
+      "deleted": 0,
       "favoritesAvailable": true,
       "hidden": 1,
       "missed": 0,
@@ -3459,6 +3475,7 @@ export const SENT = [
         "screenshots": 0,
         "videos": 1
       },
+      "deleted": 0,
       "favoritesAvailable": true,
       "hidden": 1,
       "missed": 0,
@@ -3623,6 +3640,7 @@ export const SENT = [
         "screenshots": 0,
         "videos": 1
       },
+      "deleted": 0,
       "favoritesAvailable": true,
       "hidden": 1,
       "missed": 0,
@@ -3786,6 +3804,7 @@ export const SENT = [
         "screenshots": 0,
         "videos": 1
       },
+      "deleted": 0,
       "favoritesAvailable": true,
       "hidden": 1,
       "missed": 0,
@@ -3958,6 +3977,7 @@ export const SENT = [
         "screenshots": 0,
         "videos": 1
       },
+      "deleted": 0,
       "favoritesAvailable": true,
       "hidden": 1,
       "missed": 0,
@@ -4001,8 +4021,10 @@ export const SENT = [
     "run": {
       "away": 0,
       "bytes": 1,
+      "deleted": 0,
       "details": "Ended: done\nImported: 12\nNot copied: 0\n",
       "end": "done",
+      "hidden": 1,
       "imported": 12,
       "name": "iPhone",
       "newest": [
@@ -4139,6 +4161,7 @@ export const SENT = [
         "screenshots": 0,
         "videos": 1
       },
+      "deleted": 0,
       "favoritesAvailable": true,
       "hidden": 1,
       "missed": 0,
@@ -4182,8 +4205,10 @@ export const SENT = [
     "run": {
       "away": 0,
       "bytes": 1,
+      "deleted": 0,
       "details": "Ended: stopped\nImported: 12\nNot copied: 0\n",
       "end": "stopped",
+      "hidden": 1,
       "imported": 12,
       "name": "iPhone",
       "newest": [
@@ -4320,6 +4345,7 @@ export const SENT = [
         "screenshots": 0,
         "videos": 1
       },
+      "deleted": 0,
       "favoritesAvailable": true,
       "hidden": 1,
       "missed": 0,
@@ -4363,8 +4389,10 @@ export const SENT = [
     "run": {
       "away": 0,
       "bytes": 1,
+      "deleted": 0,
       "details": "Ended: the disk was full\nImported: 12\nNot copied: 0\n",
       "end": "full",
+      "hidden": 1,
       "imported": 12,
       "name": "iPhone",
       "newest": [
@@ -4501,6 +4529,7 @@ export const SENT = [
         "screenshots": 0,
         "videos": 1
       },
+      "deleted": 0,
       "favoritesAvailable": true,
       "hidden": 1,
       "missed": 0,
@@ -4544,8 +4573,10 @@ export const SENT = [
     "run": {
       "away": 0,
       "bytes": 1,
+      "deleted": 0,
       "details": "Ended: the iPhone was unplugged\nImported: 12\nNot copied: 0\n",
       "end": "unplugged",
+      "hidden": 1,
       "imported": 12,
       "name": "iPhone",
       "newest": [
@@ -4682,6 +4713,7 @@ export const SENT = [
         "screenshots": 0,
         "videos": 1
       },
+      "deleted": 0,
       "favoritesAvailable": true,
       "hidden": 1,
       "missed": 0,
@@ -4725,8 +4757,10 @@ export const SENT = [
     "run": {
       "away": 0,
       "bytes": 1,
+      "deleted": 0,
       "details": "Ended: another import was writing into the folder\nImported: 0\nNot copied: 0\n",
       "end": "busy",
+      "hidden": 1,
       "imported": 0,
       "name": "iPhone",
       "newest": [
@@ -4863,6 +4897,7 @@ export const SENT = [
         "screenshots": 0,
         "videos": 1
       },
+      "deleted": 0,
       "favoritesAvailable": true,
       "hidden": 1,
       "missed": 0,
@@ -4906,8 +4941,10 @@ export const SENT = [
     "run": {
       "away": 0,
       "bytes": 1,
+      "deleted": 0,
       "details": "Ended: failed: the disk went away\nImported: 12\nNot copied: 0\n",
       "end": "failed",
+      "hidden": 1,
       "imported": 12,
       "name": "iPhone",
       "newest": [
@@ -5011,8 +5048,10 @@ export const SENT = [
     "run": {
       "away": 0,
       "bytes": 1,
+      "deleted": 0,
       "details": "Ended: done\nImported: 12\nNot copied: 1\n  IMG_0001.HEIC: the file vanished\n",
       "end": "done",
+      "hidden": 1,
       "imported": 12,
       "name": "iPhone",
       "newest": [],

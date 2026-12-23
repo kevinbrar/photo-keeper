@@ -254,6 +254,8 @@ pub async fn walk(app: &AppHandle, udid: &str, ticket: u64) -> Result<Walked, Ne
         photos.elsewhere.as_ref().ok().map(|count| count + gone)
     });
 
+    let deleted = known.map(|known| deleted(known, &here));
+
     // How long each part took, so a slow reading can be told apart in a log,
     // and which files it found, so two readings of one phone can be compared.
     let identity = {
@@ -284,6 +286,7 @@ pub async fn walk(app: &AppHandle, udid: &str, ticket: u64) -> Result<Walked, Ne
         undated,
         missed,
         away,
+        deleted,
         favorites_available,
     })
 }
@@ -304,9 +307,22 @@ fn gone(known: &HashMap<String, Known>, here: &HashSet<String>, missed: usize) -
                     && !stems.contains(&format!("{}d", stem(path)))
             }
             Known::Kept { .. } => missed == 0,
-            Known::Unshown => false,
+            Known::Deleted | Known::Unshown => false,
         })
         .filter(|(path, _)| !here.contains(*path))
+        .count()
+}
+
+/// How many photos and videos in Recently Deleted are on the phone, and so
+/// held back from the import. Photos has one row for each, as it counts them:
+/// a Live Photo's clip has none. Files outside /DCIM are not looked for when
+/// Photos has deleted them, so those are on the phone by its word.
+fn deleted(known: &HashMap<String, Known>, here: &HashSet<String>) -> usize {
+    known
+        .iter()
+        .filter(|(path, known)| {
+            **known == Known::Deleted && (!path.starts_with("/DCIM/") || here.contains(*path))
+        })
         .count()
 }
 
@@ -648,9 +664,11 @@ pub enum Known {
         hidden: bool,
         favorite: bool,
     },
-    /// Photos does not show it: it is in Recently Deleted, where it stays in
-    /// /DCIM for 30 days, or it is a frame of a burst that was not picked.
-    /// Not the Hidden album: a photo there is kept, and says so above.
+    /// In Recently Deleted, where it stays in /DCIM for 30 days. Not
+    /// imported; the window says how many there are.
+    Deleted,
+    /// Photos does not show it: a frame of a burst that was not picked. Not
+    /// the Hidden album: a photo there is kept, and says so above.
     Unshown,
 }
 
@@ -998,8 +1016,12 @@ pub fn read_photos(path: &Path) -> rusqlite::Result<(HashMap<String, Known>, boo
         let original: Option<String> = row.get(8)?;
         let hidden: bool = row.get(9)?;
 
-        if trashed.unwrap_or(0) != 0 || unpicked.unwrap_or(false) {
+        // First, so a burst in Recently Deleted counts as the one item it is.
+        if unpicked.unwrap_or(false) {
             return Ok((path, Known::Unshown));
+        }
+        if trashed.unwrap_or(0) != 0 {
+            return Ok((path, Known::Deleted));
         }
 
         // An unfamiliar value makes the filter unreliable. The other
@@ -1076,7 +1098,7 @@ pub fn read_photos(path: &Path) -> rusqlite::Result<(HashMap<String, Known>, boo
 pub fn settle(media: &mut Vec<Media>, known: &HashMap<String, Known>) {
     let mut held: HashSet<String> = known
         .iter()
-        .filter(|(_, known)| **known == Known::Unshown)
+        .filter(|(_, known)| matches!(known, Known::Deleted | Known::Unshown))
         .map(|(path, _)| stem(path))
         .collect();
 
@@ -1743,6 +1765,8 @@ impl<'a> Tally<'a> {
             // Written by whoever started the run, who knows what it ran on.
             range: crate::state::Range::Everything,
             away: None,
+            deleted: None,
+            hidden: 0,
             name: String::new(),
             details: String::new(),
         }
@@ -3247,7 +3271,7 @@ mod tests {
                 ..
             }
         ));
-        assert_eq!(known["/DCIM/100APPLE/IMG_0004.HEIC"], Known::Unshown);
+        assert_eq!(known["/DCIM/100APPLE/IMG_0004.HEIC"], Known::Deleted);
         // A burst: the picked frame, and one that was not.
         assert!(matches!(
             known["/DCIM/100APPLE/IMG_0006.HEIC"],
@@ -3428,6 +3452,64 @@ mod tests {
         assert_eq!(gone(&known, &here, 1), 2);
     }
 
+    /// What is in Recently Deleted stays on the phone, and is counted as
+    /// Photos counts it, so the window can say why so much was left.
+    #[test]
+    fn recently_deleted_is_counted_as_photos_counts_it() {
+        let dir =
+            std::env::temp_dir().join(format!("rollport-deleted-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Photos.sqlite");
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE ZASSET (Z_PK INTEGER PRIMARY KEY, ZDIRECTORY VARCHAR,
+                     ZFILENAME VARCHAR, ZCLOUDLOCALSTATE INTEGER, ZTRASHEDSTATE INTEGER,
+                     ZAVALANCHEUUID VARCHAR, ZVISIBILITYSTATE INTEGER, ZHIDDEN INTEGER);
+                 CREATE TABLE ZADDITIONALASSETATTRIBUTES (Z_PK INTEGER PRIMARY KEY);
+                 INSERT INTO ZASSET VALUES
+                     (1, 'DCIM/100APPLE', 'IMG_0001.HEIC', 1, 0, NULL, 0, 0),
+                     -- Recently Deleted: a Live Photo, a hidden video, one
+                     -- whose file has gone, and one from another device.
+                     (2, 'DCIM/100APPLE', 'IMG_0002.HEIC', 1, 1, NULL, 0, 0),
+                     (3, 'DCIM/100APPLE', 'IMG_0003.MOV', 1, 1, NULL, 0, 1),
+                     (4, 'DCIM/100APPLE', 'IMG_0004.HEIC', 1, 1, NULL, 0, 0),
+                     (5, 'PhotoData/CPLAssets/group1', 'A.JPG', 1, 1, NULL, 0, 0),
+                     -- A kept burst's frame nobody picked, and a burst in
+                     -- Recently Deleted: its picked frame, and another.
+                     (6, 'DCIM/100APPLE', 'IMG_0006.HEIC', 1, 0, 'b', 2, 0),
+                     (7, 'DCIM/100APPLE', 'IMG_0007.HEIC', 1, 1, 'c', 0, 0),
+                     (8, 'DCIM/100APPLE', 'IMG_0008.HEIC', 1, 1, 'c', 2, 0);",
+            )
+            .unwrap();
+        let (known, _) = read_photos(&path).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+
+        let mut media: Vec<Media> = [
+            "IMG_0001.HEIC",
+            "IMG_0002.HEIC",
+            "IMG_0002.MOV",
+            "IMG_0003.MOV",
+            "IMG_0006.HEIC",
+            "IMG_0007.HEIC",
+            "IMG_0008.HEIC",
+        ]
+        .iter()
+        .map(|name| Media::at(&format!("/DCIM/100APPLE/{name}"), "2026-11-02 10:00:00"))
+        .collect();
+        let here: HashSet<String> = media.iter().map(|file| file.path.clone()).collect();
+
+        // IMG_0002 with its clip, IMG_0003, A and the burst.
+        assert_eq!(deleted(&known, &here), 4);
+
+        // Counted, and still not imported.
+        settle(&mut media, &known);
+        let left: Vec<&str> = media.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(left, ["/DCIM/100APPLE/IMG_0001.HEIC"]);
+        assert_eq!(deleted(&HashMap::new(), &here), 0);
+    }
+
     /// An original from a Mac or an app can have a name no Windows folder
     /// holds. It is imported under the nearest name that works; before, the
     /// import ended at it, every time, with every original after it.
@@ -3568,7 +3650,7 @@ mod tests {
                 ..
             }
         ));
-        assert_eq!(known["/DCIM/100APPLE/IMG_0004.HEIC"], Known::Unshown);
+        assert_eq!(known["/DCIM/100APPLE/IMG_0004.HEIC"], Known::Deleted);
         assert_eq!(known["/DCIM/100APPLE/IMG_0007.HEIC"], Known::Unshown);
 
         let file = |path| Media::at(path, "2026-11-02 10:00:00");
@@ -3654,7 +3736,7 @@ mod tests {
 
         let hidden = |path: &str| match &known[path] {
             Known::Taken { hidden, .. } | Known::Kept { hidden, .. } => *hidden,
-            Known::Unshown => panic!("{path} is shown"),
+            Known::Deleted | Known::Unshown => panic!("{path} is shown"),
         };
         assert!(hidden("/DCIM/100APPLE/IMG_0001.HEIC"));
         assert!(!hidden("/DCIM/100APPLE/IMG_0002.HEIC"));
@@ -3776,7 +3858,10 @@ mod tests {
         let Photos { known, .. } = photos(&udid, 0, &|| true, &mut Pulled::default())
             .await
             .unwrap();
-        let unshown = known.values().filter(|k| **k == Known::Unshown).count();
+        let unshown = known
+            .values()
+            .filter(|known| matches!(known, Known::Deleted | Known::Unshown))
+            .count();
         eprintln!(
             "Photos.sqlite: {} files, {unshown} not shown (Recently Deleted or burst frames), {:.1}s",
             known.len(),

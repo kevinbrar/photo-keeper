@@ -46,6 +46,9 @@
   in iCloud, are counted and said. Tested with
   made-up databases; the number has not been compared with a real iPhone's
   Photos app yet. The log has it, under "Photos shows".
+- The import window says how many photos and videos on the iPhone are not copied
+  because they are in Recently Deleted, or hidden while Hidden album is off.
+  Tested with made-up databases and a copy of one iPhone's Photos record.
 
 ## Installed on Linux
 

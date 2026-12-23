@@ -175,6 +175,7 @@
                     // When an update blocks Import, the footer already
                     // announces the restart on every screen.
                     view.blocked ? null : view.warning?.text,
+                    view.held,
                 )
             case "done":
                 return sentences(
@@ -183,11 +184,18 @@
                     view.dates,
                     view.reason,
                     view.away,
+                    view.held,
                     view.badge === "done" ? ICLOUD : null,
                     view.after,
                 )
             case "current":
-                return sentences(view.title, view.detail, view.away, ICLOUD)
+                return sentences(
+                    view.title,
+                    view.detail,
+                    view.away,
+                    view.held,
+                    ICLOUD,
+                )
             // Once per phase, without announcing each new count.
             case "counting":
                 return SCAN[view.phase]
