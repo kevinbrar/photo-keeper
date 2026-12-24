@@ -57,6 +57,10 @@ export type Roll =
           /// Photos and videos Photos shows that are not here to be copied,
           /// of any date and kind; null when they could not be counted.
           away: number | null
+          /// Files on the phone that no import takes, as they may be smaller
+          /// versions of their photos.
+          doubtful: number
+          incomplete: number
           /// Photos and videos on the phone that are in Recently Deleted, of
           /// any date and kind, imported before or not. Null when Photos was not
           /// read.
@@ -90,6 +94,8 @@ export type Report = {
     /// The dates it was asked for, and what was away when it began.
     range: Range
     away: number | null
+    doubtful: number
+    incomplete: number
     /// What it left in Recently Deleted, and new in the Hidden album.
     deleted: number | null
     hidden: number
@@ -508,13 +514,37 @@ export const ICLOUD =
 /// What Photos lists and no import from this iPhone can copy, said with a
 /// number wherever the window says it is done: 302 of 5,000 is not a library.
 /// The app knows that it does not copy them; where they are is Photos' word.
-export function awayWords(away: number | null) {
-    if (away === null)
-        return "Photos may hold more in iCloud than is stored on this iPhone. Those are not copied."
-    if (away === 0) return null
-    return away === 1
-        ? "1 more in Photos is not copied. Its original is most likely only in iCloud."
-        : `${count(away)} more in Photos are not copied. Their originals are most likely only in iCloud.`
+/// The doubtful ones are on the iPhone, so they are never said to be in iCloud.
+/// The incomplete ones are copied, without a part Photos says they have.
+export function awayWords({
+    away,
+    doubtful,
+    incomplete,
+}: {
+    away: number | null
+    doubtful: number
+    incomplete: number
+}) {
+    const words = [
+        away === null
+            ? "Photos may hold more in iCloud than is stored on this iPhone. Those are not copied."
+            : away === 0
+              ? null
+              : away === 1
+                ? "1 more in Photos is not copied. Its original is most likely only in iCloud."
+                : `${count(away)} more in Photos are not copied. Their originals are most likely only in iCloud.`,
+        doubtful === 0
+            ? null
+            : doubtful === 1
+              ? "1 photo or video on this iPhone is not copied, as the file here may be a smaller version."
+              : `${count(doubtful)} photos or videos on this iPhone are not copied, as the files here may be smaller versions.`,
+        incomplete === 0
+            ? null
+            : incomplete === 1
+              ? "1 photo or video has an edit or a Live Photo video that was not found on this iPhone, so that part is not copied."
+              : `${count(incomplete)} photos or videos have an edit or a Live Photo video that was not found on this iPhone, so that part is not copied.`,
+    ].filter(Boolean)
+    return words.length > 0 ? words.join(" ") : null
 }
 
 /// What is on the iPhone and left there on purpose: unsaid, thousands of
@@ -890,7 +920,7 @@ export function screen(flow: Flow): Screen {
             : roll.undated
               ? "Rollport could not read Photos on the iPhone."
               : roll.missed > 0
-                ? `${count(roll.missed)} ${roll.missed === 1 ? "edit or iCloud original" : "edits or iCloud originals"} could not be read.`
+                ? `${count(roll.missed)} ${roll.missed === 1 ? "edit, Live Photo video or iCloud original" : "edits, Live Photo videos or iCloud originals"} could not be read.`
                 : null
     const hidden =
         roll?.roll === "done" && !folder.takes.includes("hidden")
@@ -996,13 +1026,13 @@ export function screen(flow: Flow): Screen {
         return {
             screen: "current",
             title:
-                roll.away !== 0
+                awayWords(roll) !== null
                     ? // Of these dates and media types; more may wait outside.
                       "Nothing new to import"
                     : flow.favoritesOnly
                       ? "Favorites up to date"
                       : "Up to date",
-            away: awayWords(roll.away),
+            away: awayWords(roll),
             held: heldWords(roll.deleted, hidden),
             badge: "done",
             blocked: installing(flow),
@@ -1048,14 +1078,17 @@ export function screen(flow: Flow): Screen {
                     ? {
                           tone: "note",
                           text: [
-                              awayWords(roll.away),
+                              awayWords(roll),
                               "If the connection to the network drive drops, the import stops. You can continue it later.",
                           ]
                               .filter(Boolean)
                               .join(" "),
                       }
-                    : roll.away !== 0
-                      ? { tone: "note", text: awayWords(roll.away)! }
+                    : awayWords(roll) !== null
+                      ? {
+                            tone: "note",
+                            text: awayWords(roll)!,
+                        }
                       : null,
     }
 }
@@ -1169,7 +1202,7 @@ function report(
                   ? "Continue"
                   : "Import",
         other: other && { udid: other.udid, name: other.name },
-        away: awayWords(roll?.roll === "done" ? roll.away : run.away),
+        away: roll?.roll === "done" ? awayWords(roll) : awayWords(run),
         held,
         dates: takenWhen(run.range),
     } as const

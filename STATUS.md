@@ -43,9 +43,18 @@
 - A first real import on Linux: an iPhone with iOS 26.6, 307 files to NTFS, all
   matching their checksums afterwards.
 - Photos that Photos shows and no import takes, most likely because they are only
-  in iCloud, are counted and said. Tested with
-  made-up databases; the number has not been compared with a real iPhone's
-  Photos app yet. The log has it, under "Photos shows".
+  in iCloud, are counted and said. Whether a file is there is asked of the
+  iPhone, not taken from Photos' record, which does not mark every file it has.
+  A file it does not mark is imported if its size is the original's. If not,
+  it may be a smaller version: it is not copied, and counted apart from
+  iCloud's. Tested with made-up databases and a made-up iPhone; not yet with a
+  real one, nor the number compared with its Photos app. The log has them,
+  under "Photos shows" and "left out from iCloud's store", with the paths of
+  those left out.
+- A Live Photo's video and an edit are copied for photos of iCloud's store too.
+  If Photos lists one that is not found, the photo is copied without it, and the
+  window counts it and does not say "Up to date"; the log names it. Tested with
+  a made-up iPhone only: where a real one keeps these files is assumed.
 - The import window says how many photos and videos on the iPhone an import
   does not take because they are in Recently Deleted, or hidden while Hidden
   album is off.
@@ -85,6 +94,16 @@ lose them. It is not published. Nobody should be given its installers.
 
 ## Known gaps
 
+- A Live Photo's video that arrives in a later import than its still is named
+  after it (`IMG_0001_1.HEIC`, `IMG_0001_1.MOV`), found by where the still is in
+  the folder. If the still was moved, renamed or changed there since, or the
+  folder layout was, the video takes the first free name, which can be that of
+  another photo. Nothing is lost.
+- An edited Live Photo of iCloud's store with an edited photo but no edited
+  video is taken as complete, and only the log says so: Live may have been
+  turned off in Photos.
+- The counts of possibly smaller and incomplete photos follow what the folder
+  takes, not its date range, Favorites only or what it already has.
 - A photo that arrives while the iPhone is being read can be counted as not
   copied, until Check again.
 - Closing the library window during a check, or its page dying, loses the

@@ -417,6 +417,12 @@ pub struct Walked {
     /// their originals are most likely only in iCloud. None when they could
     /// not be counted.
     pub away: Option<usize>,
+    /// Files of iCloud's store that are on the phone and left out, as they
+    /// may be smaller versions of their photos.
+    pub doubtful: Vec<Media>,
+    /// Photos of iCloud's store without a Live Photo video or an edit that
+    /// Photos says they have and the phone does not show.
+    pub incomplete: Vec<Incomplete>,
     /// Photos and videos on the phone that are in Recently Deleted, which no
     /// import takes. None when Photos' record could not be read.
     pub deleted: Option<usize>,
@@ -424,7 +430,39 @@ pub struct Walked {
     pub favorites_available: bool,
 }
 
+/// A photo or video found without all its files.
+pub struct Incomplete {
+    pub media: Media,
+    /// Its edit is lacking, and not only its Live Photo video.
+    pub edit: bool,
+}
+
 impl Walked {
+    /// How many photos and videos were left out as doubtful, of those the
+    /// folder takes.
+    fn doubtful(&self, takes: Takes) -> usize {
+        items(self.doubtful.iter().filter(|file| takes.takes(file)))
+    }
+
+    /// The incomplete photos and videos, of those the folder takes, that
+    /// lack something it takes.
+    fn incomplete(&self, takes: Takes) -> usize {
+        self.incomplete
+            .iter()
+            .filter(|photo| takes.takes(&photo.media))
+            .filter(|photo| photo.edit || takes.has(Kind::LiveVideo))
+            .count()
+    }
+
+    /// The doubtful files that count as hidden instead, in a folder that
+    /// leaves hidden photos on the iPhone: one photo, one count.
+    fn doubtful_hidden(&self, takes: Takes, favorites_only: bool) -> impl Iterator<Item = &Media> {
+        self.doubtful
+            .iter()
+            .filter(move |file| file.hidden && !takes.hidden())
+            .filter(move |file| !favorites_only || file.favorite)
+    }
+
     /// Favorites only narrows every count, preview and import. Without
     /// Photos' marks, no file qualifies until the person turns it off.
     fn selected(&self, favorites_only: bool) -> impl Iterator<Item = &Media> {
@@ -440,6 +478,9 @@ pub struct Import {
     pub path: PathBuf,
     pub settings: Settings,
     pub media: Vec<Media>,
+    /// Files the folder has already, of the photos in `media`: a clip that
+    /// comes after its still is named like it.
+    pub partners: Vec<Media>,
     pub cancel: Arc<AtomicBool>,
     /// What the report's details start with: what ran, on what.
     pub about: String,
@@ -945,6 +986,8 @@ impl Report {
             name: String::new(),
             range: Range::Everything,
             away: None,
+            doubtful: 0,
+            incomplete: 0,
             deleted: None,
             hidden: 0,
             details: String::new(),
@@ -995,6 +1038,10 @@ pub enum Run {
         #[serde(skip)]
         away: Option<usize>,
         #[serde(skip)]
+        doubtful: usize,
+        #[serde(skip)]
+        incomplete: usize,
+        #[serde(skip)]
         deleted: Option<usize>,
         #[serde(skip)]
         hidden: usize,
@@ -1025,10 +1072,13 @@ pub struct Report {
     /// That phone's name, so a report waiting for it can ask for it by name
     /// once it has left.
     pub name: String,
-    /// The dates it was asked for, and `Walked::away` as it began. The phone
-    /// may have left, and its camera roll with it.
+    /// The dates it was asked for, and `Walked::away` and `doubtful` as it
+    /// began. The phone may have left, and its camera roll with it.
     pub range: Range,
     pub away: Option<usize>,
+    pub doubtful: usize,
+    /// `Walked::incomplete`, as it began.
+    pub incomplete: usize,
     /// `Walked::deleted` as it began, and how many new photos and videos of
     /// its dates and kinds it left in the Hidden album.
     pub deleted: Option<usize>,
@@ -1238,6 +1288,12 @@ pub enum RollView {
         /// Photos and videos Photos shows that are not here to be copied, of
         /// any date and kind; none when they could not be counted.
         away: Option<usize>,
+        /// Files on the phone, of any date and kind, that no import takes: they
+        /// may be smaller versions of photos whose originals are in iCloud.
+        doubtful: usize,
+        /// Photos of iCloud's store whose Live Photo video or edit was not
+        /// found, though Photos says they have one.
+        incomplete: usize,
         /// Photos and videos on the phone that are in Recently Deleted, of
         /// any date and kind, imported before or not. None when Photos was not
         /// read.
@@ -2111,23 +2167,39 @@ impl State {
             return None;
         }
 
+        let owners: HashSet<String> = media.iter().map(Media::owner).collect();
+        let partners = walked
+            .media
+            .iter()
+            .filter(|file| facts.keys.contains(&key(file)) && owners.contains(&file.owner()))
+            .cloned()
+            .collect();
+
         let import = Import {
             udid: udid.clone(),
             path: path.clone(),
             settings: facts.settings.clone(),
             cancel: Arc::new(AtomicBool::new(false)),
             media,
+            partners,
             about: about(version, walked.undated.as_deref(), self.range),
         };
         let name = name.clone();
-        let (away, deleted) = (walked.away, walked.deleted);
         let takes = facts.settings.takes;
+        let (away, doubtful, incomplete, deleted) = (
+            walked.away,
+            walked.doubtful(takes),
+            walked.incomplete(takes),
+            walked.deleted,
+        );
         let hidden = if takes.hidden() {
             0
         } else {
             items(
                 wanted(
-                    walked.selected(self.favorites_only),
+                    walked
+                        .selected(self.favorites_only)
+                        .chain(walked.doubtful_hidden(takes, self.favorites_only)),
                     takes.with_hidden(true),
                     self.range,
                     &facts.keys,
@@ -2157,6 +2229,8 @@ impl State {
             name,
             range: self.range,
             away,
+            doubtful,
+            incomplete,
             deleted,
             hidden,
         });
@@ -2192,20 +2266,32 @@ impl State {
                 End::Done => report.trouble.is_some(),
                 _ => false,
             };
-        let (name, range, away, deleted, hidden) = match &self.run {
+        let (name, range, away, doubtful, incomplete, deleted, hidden) = match &self.run {
             Some(Run::Copying {
                 name,
                 range,
                 away,
+                doubtful,
+                incomplete,
                 deleted,
                 hidden,
                 ..
-            }) => (name.clone(), *range, *away, *deleted, *hidden),
-            _ => (String::new(), Range::Everything, None, None, 0),
+            }) => (
+                name.clone(),
+                *range,
+                *away,
+                *doubtful,
+                *incomplete,
+                *deleted,
+                *hidden,
+            ),
+            _ => (String::new(), Range::Everything, None, 0, 0, None, 0),
         };
         let report = Report {
             range,
             away,
+            doubtful,
+            incomplete,
             deleted,
             hidden,
             ..report
@@ -2411,6 +2497,8 @@ impl State {
             favorites_available: walked.favorites_available,
             missed: walked.missed,
             away: walked.away,
+            doubtful: walked.doubtful(takes),
+            incomplete: walked.incomplete(takes),
             deleted: walked.deleted,
             counts: counts(
                 fresh
@@ -2422,6 +2510,14 @@ impl State {
                 fresh
                     .iter()
                     .copied()
+                    .chain(
+                        walked
+                            .doubtful_hidden(takes, self.favorites_only)
+                            .filter(|file| {
+                                let facts = self.folder.facts();
+                                !facts.is_some_and(|facts| facts.keys.contains(&key(file)))
+                            }),
+                    )
                     .filter(|file| file.hidden && inside(file, takes.with_hidden(true))),
             ),
         }
@@ -2969,6 +3065,8 @@ mod tests {
             at,
             Ok(Walked {
                 away: Some(4120),
+                doubtful: doubtful_two().to_vec(),
+                incomplete: vec![lacking("C", true)],
                 deleted: Some(3),
                 ..walked(roll)
             }),
@@ -2985,7 +3083,8 @@ mod tests {
             panic!("no report");
         };
         assert!(report.range == everything);
-        assert_eq!(report.away, Some(4120));
+        assert_eq!((report.away, report.doubtful), (Some(4120), 2));
+        assert_eq!(report.incomplete, 1);
         assert_eq!((report.deleted, report.hidden), (Some(3), 1));
     }
 
@@ -3268,6 +3367,33 @@ mod tests {
         assert_eq!(paths, ["/DCIM/100APPLE/IMG_0001.HEIC"]);
     }
 
+    /// A hidden photo from iCloud's store follows the Hidden album setting like
+    /// one in /DCIM: counted as hidden, not as iCloud's, and copied only when on.
+    #[test]
+    fn a_hidden_photo_of_icloud_s_store_follows_the_setting() {
+        let path = "/PhotoData/CPLAssets/group7/WHOLE.JPG";
+        let roll = || {
+            let mut photo = media(path, 1);
+            photo.hidden = true;
+            vec![photo]
+        };
+
+        let mut off = state(vec![phone("a")]);
+        open(&mut off, folder(HashSet::new()));
+        read(&mut off, roll());
+        assert_eq!(hidden_count(&off), 1);
+        let Some(RollView::Done { new, away, .. }) = off.view().roll else {
+            panic!("the camera roll should be read");
+        };
+        assert_eq!((new.items, away), (0, Some(0)));
+
+        let mut on = state(vec![phone("a")]);
+        open(&mut on, takes_hidden());
+        read(&mut on, roll());
+        let import = on.start_import().expect("the copy should start");
+        assert_eq!(import.media[0].path, path);
+    }
+
     #[test]
     fn an_import_copies_each_photos_files_together() {
         let mut state = state(vec![phone("a")]);
@@ -3421,8 +3547,27 @@ mod tests {
             undated: None,
             missed: 0,
             away: Some(0),
+            doubtful: Vec::new(),
+            incomplete: Vec::new(),
             deleted: Some(0),
             favorites_available: true,
+        }
+    }
+
+    /// Two files of iCloud's store that may be smaller versions.
+    fn doubtful_two() -> [Media; 2] {
+        ["A", "B"].map(|id| media(&format!("/PhotoData/CPLAssets/group1/{id}.JPG"), 1))
+    }
+
+    /// A Live Photo of iCloud's store without its edit, or only its clip.
+    fn lacking(id: &str, edit: bool) -> Incomplete {
+        let path = format!("/PhotoData/CPLAssets/group1/{id}.HEIC");
+        Incomplete {
+            media: Media {
+                kind: Kind::LivePhoto,
+                ..media(&path, 1)
+            },
+            edit,
         }
     }
 
@@ -3465,6 +3610,8 @@ mod tests {
             udid: "a".into(),
             range: Range::Everything,
             away: None,
+            doubtful: 0,
+            incomplete: 0,
             deleted: None,
             hidden: 0,
             name: String::new(),
@@ -4685,6 +4832,8 @@ mod tests {
             at,
             Ok(Walked {
                 away: Some(4120),
+                doubtful: doubtful_two().to_vec(),
+                incomplete: vec![lacking("C", true)],
                 deleted: Some(1250),
                 ..walked(roll())
             }),
@@ -5086,6 +5235,115 @@ mod tests {
             Some(RollView::Done { hidden, .. }) => hidden,
             _ => panic!("the camera roll has not been read"),
         }
+    }
+
+    /// Doubtful, incomplete and hidden, as the window and then the report of
+    /// an import count them.
+    fn left_out(facts: FolderFacts, favorites_only: bool, walked: Walked) -> [usize; 3] {
+        let mut state = state(vec![phone("a")]);
+        open(&mut state, facts);
+        state.set_favorites_only(favorites_only);
+        let at = ticket(&state);
+        state.roll_read(at, Ok(walked));
+        let Some(RollView::Done {
+            doubtful,
+            incomplete,
+            hidden,
+            ..
+        }) = state.view().roll
+        else {
+            panic!("the camera roll has not been read");
+        };
+        let shown = [doubtful, incomplete, hidden];
+
+        assert!(state.start_import().is_some());
+        let Some(Run::Copying {
+            doubtful,
+            incomplete,
+            hidden,
+            ..
+        }) = &state.run
+        else {
+            panic!("no copy");
+        };
+        assert_eq!([*doubtful, *incomplete], shown[..2]);
+        if !state.takes().hidden() {
+            assert_eq!(*hidden, shown[2]);
+        }
+        shown
+    }
+
+    /// A hidden photo the folder leaves is counted as hidden, and not once
+    /// more as doubtful or incomplete.
+    #[test]
+    fn a_hidden_photo_left_out_is_counted_once() {
+        let roll = || {
+            let hide = |file: Media| Media {
+                hidden: true,
+                ..file
+            };
+            let [shown, hidden] = [lacking("C", true), lacking("D", true)];
+            let hidden = Incomplete {
+                media: hide(hidden.media),
+                ..hidden
+            };
+            let [small, small_hidden] = doubtful_two();
+            let favorite = Media {
+                favorite: true,
+                ..media("/DCIM/100APPLE/IMG_0001.HEIC", 1)
+            };
+            let media = vec![favorite, shown.media.clone(), hidden.media.clone()];
+            Walked {
+                doubtful: vec![small, hide(small_hidden)],
+                incomplete: vec![shown, hidden],
+                ..walked(media)
+            }
+        };
+
+        assert_eq!(left_out(folder(HashSet::new()), false, roll()), [1, 1, 2]);
+        assert_eq!(left_out(takes_hidden(), false, roll()), [2, 2, 1]);
+        // Like the hidden photos of the camera roll: favorites only.
+        assert_eq!(left_out(folder(HashSet::new()), true, roll())[2], 0);
+        // Imported while the folder took them.
+        let had = HashSet::from([key(&roll().doubtful[1])]);
+        assert_eq!(left_out(folder(had), false, roll()), [1, 1, 1]);
+    }
+
+    /// A folder that takes no Live Photo videos lacks none, but still lacks
+    /// an edit.
+    #[test]
+    fn a_clip_the_folder_does_not_take_is_not_missing() {
+        let roll = || Walked {
+            incomplete: vec![lacking("A", false), lacking("B", true)],
+            ..walked(vec![media("/DCIM/100APPLE/IMG_0001.HEIC", 1)])
+        };
+        let mut stills = folder(HashSet::new());
+        stills.settings.takes = Takes::of(
+            Kind::ALL
+                .into_iter()
+                .filter(|kind| *kind != Kind::LiveVideo),
+        );
+
+        assert_eq!(left_out(folder(HashSet::new()), false, roll()), [0, 2, 0]);
+        assert_eq!(left_out(stills, false, roll()), [0, 1, 0]);
+    }
+
+    /// The still is in the folder and its clip is not: the copy is told of
+    /// the still, to name the clip like it, and of no other photo.
+    #[test]
+    fn a_copy_knows_the_files_its_photos_already_have() {
+        let file = |name: &str| media(&format!("/PhotoData/CPLAssets/group1/{name}"), 1);
+        let had = HashSet::from([key(&file("A.HEIC")), key(&file("B.HEIC"))]);
+        let mut state = state(vec![phone("a")]);
+        open(&mut state, folder(had));
+        read(&mut state, ["A.HEIC", "A.MOV", "B.HEIC"].map(file).to_vec());
+
+        let import = state.start_import().expect("the clip is new");
+        let paths = |files: &[Media]| -> Vec<String> {
+            files.iter().map(|file| file.path.clone()).collect()
+        };
+        assert_eq!(paths(&import.media), [file("A.MOV").path]);
+        assert_eq!(paths(&import.partners), [file("A.HEIC").path]);
     }
 
     /// Somebody hid them from whoever looks at the iPhone: a folder that has
