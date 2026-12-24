@@ -420,6 +420,9 @@ pub struct Walked {
     /// Files of iCloud's store that are on the phone and left out, as they
     /// may be smaller versions of their photos.
     pub doubtful: usize,
+    /// Photos of iCloud's store without a Live Photo video or an edit that
+    /// Photos says they have and the phone does not show.
+    pub incomplete: usize,
     /// Photos and videos on the phone that are in Recently Deleted, which no
     /// import takes. None when Photos' record could not be read.
     pub deleted: Option<usize>,
@@ -949,6 +952,7 @@ impl Report {
             range: Range::Everything,
             away: None,
             doubtful: 0,
+            incomplete: 0,
             deleted: None,
             hidden: 0,
             details: String::new(),
@@ -1001,6 +1005,8 @@ pub enum Run {
         #[serde(skip)]
         doubtful: usize,
         #[serde(skip)]
+        incomplete: usize,
+        #[serde(skip)]
         deleted: Option<usize>,
         #[serde(skip)]
         hidden: usize,
@@ -1036,6 +1042,8 @@ pub struct Report {
     pub range: Range,
     pub away: Option<usize>,
     pub doubtful: usize,
+    /// `Walked::incomplete`, as it began.
+    pub incomplete: usize,
     /// `Walked::deleted` as it began, and how many new photos and videos of
     /// its dates and kinds it left in the Hidden album.
     pub deleted: Option<usize>,
@@ -1248,6 +1256,9 @@ pub enum RollView {
         /// Files on the phone, of any date and kind, that no import takes: they
         /// may be smaller versions of photos whose originals are in iCloud.
         doubtful: usize,
+        /// Photos of iCloud's store whose Live Photo video or edit was not
+        /// found, though Photos says they have one.
+        incomplete: usize,
         /// Photos and videos on the phone that are in Recently Deleted, of
         /// any date and kind, imported before or not. None when Photos was not
         /// read.
@@ -2130,7 +2141,12 @@ impl State {
             about: about(version, walked.undated.as_deref(), self.range),
         };
         let name = name.clone();
-        let (away, doubtful, deleted) = (walked.away, walked.doubtful, walked.deleted);
+        let (away, doubtful, incomplete, deleted) = (
+            walked.away,
+            walked.doubtful,
+            walked.incomplete,
+            walked.deleted,
+        );
         let takes = facts.settings.takes;
         let hidden = if takes.hidden() {
             0
@@ -2168,6 +2184,7 @@ impl State {
             range: self.range,
             away,
             doubtful,
+            incomplete,
             deleted,
             hidden,
         });
@@ -2203,22 +2220,32 @@ impl State {
                 End::Done => report.trouble.is_some(),
                 _ => false,
             };
-        let (name, range, away, doubtful, deleted, hidden) = match &self.run {
+        let (name, range, away, doubtful, incomplete, deleted, hidden) = match &self.run {
             Some(Run::Copying {
                 name,
                 range,
                 away,
                 doubtful,
+                incomplete,
                 deleted,
                 hidden,
                 ..
-            }) => (name.clone(), *range, *away, *doubtful, *deleted, *hidden),
-            _ => (String::new(), Range::Everything, None, 0, None, 0),
+            }) => (
+                name.clone(),
+                *range,
+                *away,
+                *doubtful,
+                *incomplete,
+                *deleted,
+                *hidden,
+            ),
+            _ => (String::new(), Range::Everything, None, 0, 0, None, 0),
         };
         let report = Report {
             range,
             away,
             doubtful,
+            incomplete,
             deleted,
             hidden,
             ..report
@@ -2425,6 +2452,7 @@ impl State {
             missed: walked.missed,
             away: walked.away,
             doubtful: walked.doubtful,
+            incomplete: walked.incomplete,
             deleted: walked.deleted,
             counts: counts(
                 fresh
@@ -2984,6 +3012,7 @@ mod tests {
             Ok(Walked {
                 away: Some(4120),
                 doubtful: 2,
+                incomplete: 1,
                 deleted: Some(3),
                 ..walked(roll)
             }),
@@ -3001,6 +3030,7 @@ mod tests {
         };
         assert!(report.range == everything);
         assert_eq!((report.away, report.doubtful), (Some(4120), 2));
+        assert_eq!(report.incomplete, 1);
         assert_eq!((report.deleted, report.hidden), (Some(3), 1));
     }
 
@@ -3464,6 +3494,7 @@ mod tests {
             missed: 0,
             away: Some(0),
             doubtful: 0,
+            incomplete: 0,
             deleted: Some(0),
             favorites_available: true,
         }
@@ -3509,6 +3540,7 @@ mod tests {
             range: Range::Everything,
             away: None,
             doubtful: 0,
+            incomplete: 0,
             deleted: None,
             hidden: 0,
             name: String::new(),
@@ -4730,6 +4762,7 @@ mod tests {
             Ok(Walked {
                 away: Some(4120),
                 doubtful: 2,
+                incomplete: 1,
                 deleted: Some(1250),
                 ..walked(roll())
             }),

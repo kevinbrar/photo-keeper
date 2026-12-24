@@ -151,4 +151,6 @@ guess later. Add to it; do not rewrite history.
     does not have is counted as iCloud's. An unmarked file is imported if its
     size is the one Photos gives for the original. If the size differs or is
     not given, it may be a smaller version: it is not copied, and the window
-    says so apart from what is in iCloud.
+    says so apart from what is in iCloud. A Live Photo's video or an edit that
+    Photos lists and the phone does not have makes the photo incomplete: it is
+    copied, and the window says what is missing instead of "Up to date".

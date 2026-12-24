@@ -60,6 +60,7 @@ export type Roll =
           /// Files on the phone that no import takes, as they may be smaller
           /// versions of their photos.
           doubtful: number
+          incomplete: number
           /// Photos and videos on the phone that are in Recently Deleted, of
           /// any date and kind, imported before or not. Null when Photos was not
           /// read.
@@ -94,6 +95,7 @@ export type Report = {
     range: Range
     away: number | null
     doubtful: number
+    incomplete: number
     /// What it left in Recently Deleted, and new in the Hidden album.
     deleted: number | null
     hidden: number
@@ -513,7 +515,16 @@ export const ICLOUD =
 /// number wherever the window says it is done: 302 of 5,000 is not a library.
 /// The app knows that it does not copy them; where they are is Photos' word.
 /// The doubtful ones are on the iPhone, so they are never said to be in iCloud.
-export function awayWords(away: number | null, doubtful: number) {
+/// The incomplete ones are copied, without a part Photos says they have.
+export function awayWords({
+    away,
+    doubtful,
+    incomplete,
+}: {
+    away: number | null
+    doubtful: number
+    incomplete: number
+}) {
     const words = [
         away === null
             ? "Photos may hold more in iCloud than is stored on this iPhone. Those are not copied."
@@ -525,8 +536,13 @@ export function awayWords(away: number | null, doubtful: number) {
         doubtful === 0
             ? null
             : doubtful === 1
-              ? "1 on this iPhone is not copied: it may be a smaller version of the photo."
-              : `${count(doubtful)} on this iPhone are not copied: they may be smaller versions of the photos.`,
+              ? "1 photo on this iPhone is not in your folder. The file here may be a smaller version, so it is not copied."
+              : `${count(doubtful)} photos on this iPhone are not in your folder. The files here may be smaller versions, so they are not copied.`,
+        incomplete === 0
+            ? null
+            : incomplete === 1
+              ? "1 photo has a Live Photo video or an edit that was not found on this iPhone and is not in your folder."
+              : `${count(incomplete)} photos have a Live Photo video or an edit that was not found on this iPhone and is not in your folder.`,
     ].filter(Boolean)
     return words.length > 0 ? words.join(" ") : null
 }
@@ -1010,13 +1026,13 @@ export function screen(flow: Flow): Screen {
         return {
             screen: "current",
             title:
-                roll.away !== 0 || roll.doubtful > 0
+                awayWords(roll) !== null
                     ? // Of these dates and media types; more may wait outside.
                       "Nothing new to import"
                     : flow.favoritesOnly
                       ? "Favorites up to date"
                       : "Up to date",
-            away: awayWords(roll.away, roll.doubtful),
+            away: awayWords(roll),
             held: heldWords(roll.deleted, hidden),
             badge: "done",
             blocked: installing(flow),
@@ -1062,16 +1078,16 @@ export function screen(flow: Flow): Screen {
                     ? {
                           tone: "note",
                           text: [
-                              awayWords(roll.away, roll.doubtful),
+                              awayWords(roll),
                               "If the connection to the network drive drops, the import stops. You can continue it later.",
                           ]
                               .filter(Boolean)
                               .join(" "),
                       }
-                    : roll.away !== 0 || roll.doubtful > 0
+                    : awayWords(roll) !== null
                       ? {
                             tone: "note",
-                            text: awayWords(roll.away, roll.doubtful)!,
+                            text: awayWords(roll)!,
                         }
                       : null,
     }
@@ -1186,10 +1202,7 @@ function report(
                   ? "Continue"
                   : "Import",
         other: other && { udid: other.udid, name: other.name },
-        away:
-            roll?.roll === "done"
-                ? awayWords(roll.away, roll.doubtful)
-                : awayWords(run.away, run.doubtful),
+        away: roll?.roll === "done" ? awayWords(roll) : awayWords(run),
         held,
         dates: takenWhen(run.range),
     } as const

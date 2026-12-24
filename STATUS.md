@@ -50,6 +50,10 @@
   iCloud's. Tested with made-up databases and a made-up iPhone; not yet with a
   real one, nor the number compared with its Photos app. The log has them,
   under "Photos shows" and "left out from iCloud's store".
+- A Live Photo's video and an edit are copied for photos of iCloud's store too.
+  If Photos lists one that is not found, the photo is copied without it, and the
+  window counts it and does not say "Up to date". Tested with a made-up iPhone
+  only: where a real one keeps these files is assumed.
 - The import window says how many photos and videos on the iPhone an import
   does not take because they are in Recently Deleted, or hidden while Hidden
   album is off.

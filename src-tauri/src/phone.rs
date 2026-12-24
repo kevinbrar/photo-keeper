@@ -194,7 +194,7 @@ pub async fn walk(app: &AppHandle, udid: &str, ticket: u64) -> Result<Walked, Ne
     // Keep counting what was found in /DCIM even after Photos rules files out.
     let seen = media.len();
     // Before Photos rules any out: what it lists beyond these is not here.
-    let mut here: HashSet<String> = media.iter().map(|file| file.path.clone()).collect();
+    let here: HashSet<String> = media.iter().map(|file| file.path.clone()).collect();
     let (undated, favorites_available) = match &photos {
         Ok(photos) => {
             settle(&mut media, &photos.known);
@@ -218,53 +218,64 @@ pub async fn walk(app: &AppHandle, udid: &str, ticket: u64) -> Result<Walked, Ne
     // Edits and iCloud's originals are files of their own outside /DCIM.
     // Without them the import still stands, and a later one takes them; the
     // window says how many it missed, so it never calls the folder up to date.
-    let (mut missed, mut doubtful) = (0, 0);
+    let mut found = Beside::default();
     if let Some(known) = known {
         let checking = || {
             with(app, |state| {
                 state.roll_seen(ticket, seen, None, Phase::CheckingEdits)
             })
         };
-        let beside = beside(udid, &media, known, &wanted, checking).await?;
-        if beside.missed > 0 && locked().await {
+        found = beside(files_of(udid), &media, known, &wanted, checking).await?;
+        if found.missed > 0 && locked().await {
             return Err(Need::Unlock);
         }
-        if let Some(reason) = beside.why {
+        if let Some(reason) = &found.why {
             crate::note(
                 app,
                 &format!("cannot read the edits or iCloud's originals: {reason}"),
             );
         }
-        if beside.differ + beside.unweighed > 0 {
+        if found.differ + found.unweighed > 0 {
             crate::note(
                 app,
                 &format!(
                     "left out from iCloud's store, on the phone but maybe not the original: {} of another size than Photos gives, {} it gives no size for",
-                    beside.differ, beside.unweighed
+                    found.differ, found.unweighed
                 ),
             );
         }
-        here.extend(beside.found.iter().map(|file| file.path.clone()));
-        here.extend(beside.not_gone);
-        media.extend(beside.found);
-        missed = beside.missed;
-        doubtful = beside.differ + beside.unweighed;
+        if found.marked_differ > 0 {
+            crate::note(
+                app,
+                &format!(
+                    "taken from iCloud's store as Photos says the original is here, though of another size than it gives: {}",
+                    found.marked_differ
+                ),
+            );
+        }
+        if found.incomplete > 0 {
+            crate::note(
+                app,
+                &format!(
+                    "photos of iCloud's store whose Live Photo video or edit was not found: {}",
+                    found.incomplete
+                ),
+            );
+        }
     }
-    // Unknown is not none: the window says so.
-    let away = known.map(|known| gone(known, &here, missed));
-    if let Some(away) = away {
+    let walked = gather(media, here, known, found, undated, favorites_available);
+    if let Some(away) = walked.away {
         crate::note(
             app,
             &format!("Photos shows {away} without a file on the phone"),
         );
     }
 
-    let deleted = known.map(|known| deleted(known, &here));
-
     // How long each part took, so a slow reading can be told apart in a log,
     // and which files it found, so two readings of one phone can be compared.
     let identity = {
-        let mut keys: Vec<_> = media
+        let mut keys: Vec<_> = walked
+            .media
             .iter()
             .map(|file| (&file.path, file.size, file.mtime))
             .collect();
@@ -276,25 +287,45 @@ pub async fn walk(app: &AppHandle, udid: &str, ticket: u64) -> Result<Walked, Ne
     crate::note(
         app,
         &format!(
-            "read {} files ({identity:016x}): the walk {:.1}s, Photos.sqlite {} MB in {:.1}s and {} tries, all {:.1}s, {missed} edits or originals unreadable",
-            media.len(),
+            "read {} files ({identity:016x}): the walk {:.1}s, Photos.sqlite {} MB in {:.1}s and {} tries, all {:.1}s, {} edits or originals unreadable",
+            walked.media.len(),
             walking.as_secs_f64(),
             copied.bytes >> 20,
             dating.as_secs_f64(),
             copied.tries,
             started.elapsed().as_secs_f64(),
+            walked.missed,
         ),
     );
 
-    Ok(Walked {
+    Ok(walked)
+}
+
+/// What the walk of /DCIM and the look `beside` it found, as the window is
+/// told it. `here` is every file seen in /DCIM, also those Photos rules out.
+/// Without Photos' record, `known`, what is not here is unknown, not none.
+fn gather(
+    mut media: Vec<Media>,
+    mut here: HashSet<String>,
+    known: Option<&HashMap<String, Known>>,
+    beside: Beside,
+    undated: Option<String>,
+    favorites_available: bool,
+) -> Walked {
+    here.extend(beside.found.iter().map(|file| file.path.clone()));
+    here.extend(beside.not_gone);
+    media.extend(beside.found);
+
+    Walked {
         media,
         undated,
-        missed,
-        away,
-        doubtful,
-        deleted,
+        missed: beside.missed,
+        away: known.map(|known| gone(known, &here, beside.missed)),
+        doubtful: beside.differ + beside.unweighed,
+        incomplete: beside.incomplete,
+        deleted: known.map(|known| deleted(known, &here)),
         favorites_available,
-    })
+    }
 }
 
 /// How many photos and videos Photos shows whose file is not among those
@@ -314,7 +345,7 @@ fn gone(known: &HashMap<String, Known>, here: &HashSet<String>, missed: usize) -
                 extension(path).is_some_and(|extension| MEDIA.contains(&extension.as_str()))
                     && !stems.contains(&format!("{}d", stem(path)))
             }
-            Known::Kept { unsure, .. } => unsure.is_some() || missed == 0,
+            Known::Kept { marked, .. } => !marked || missed == 0,
             Known::Deleted | Known::Unshown => false,
         })
         .filter(|(path, _)| !here.contains(*path))
@@ -362,6 +393,12 @@ struct Beside {
     /// whose original's size Photos does not give. Left out of `found`.
     differ: usize,
     unweighed: usize,
+    /// Files Photos says are the original here, that are not of the size it
+    /// gives. Found like any other: this is for the log.
+    marked_differ: usize,
+    /// Photos of iCloud's store found without a Live Photo video or an edit
+    /// that Photos says they have.
+    incomplete: usize,
     /// Those Photos does not say are here that are, or that could not be
     /// asked about: none of them can be said to be only in iCloud.
     not_gone: HashSet<String>,
@@ -371,9 +408,10 @@ struct Beside {
 /// phone, as far as they are there yet: Photos lists an edit before it is
 /// rendered, and an original before its file has arrived. When the phone
 /// stops answering, what was found by then stands, and the rest go unasked.
-/// Only a locked phone is an error.
+/// Only a locked phone is an error. `connect` is not waited for when there is
+/// nothing to ask.
 async fn beside(
-    udid: &str,
+    connect: impl Future<Output = Result<AfcClient, Need>>,
     media: &[Media],
     known: &HashMap<String, Known>,
     wanted: &(dyn Fn() -> bool + Sync),
@@ -397,7 +435,7 @@ async fn beside(
         return Ok(Beside::default());
     }
 
-    match files_of(udid).await {
+    match connect.await {
         Ok(mut afc) => Ok(look_beside(&mut afc, edited, kept, wanted).await),
         Err(Need::Unlock) => Err(Need::Unlock),
         Err(reason) => Ok(Beside {
@@ -412,15 +450,7 @@ async fn beside(
 /// The paths among these that Photos does not say are on the phone.
 fn unsure(kept: &[(&String, &Known)]) -> HashSet<String> {
     kept.iter()
-        .filter(|(_, known)| {
-            matches!(
-                known,
-                Known::Kept {
-                    unsure: Some(_),
-                    ..
-                }
-            )
-        })
+        .filter(|(_, known)| matches!(known, Known::Kept { marked: false, .. }))
         .map(|(path, _)| path.to_string())
         .collect()
 }
@@ -429,57 +459,17 @@ fn unsure(kept: &[(&String, &Known)]) -> HashSet<String> {
 async fn look_beside(
     afc: &mut AfcClient,
     edited: Vec<&Media>,
-    mut kept: Vec<(&String, &Known)>,
+    kept: Vec<(&String, &Known)>,
     wanted: &(dyn Fn() -> bool + Sync),
 ) -> Beside {
     let mut beside = Beside {
         not_gone: unsure(&kept),
         ..Beside::default()
     };
-
-    // A library kept in iCloud can have tens of thousands of rows here with no
-    // file. Listing their few hundred folders rules those out; asking about
-    // each would take a round trip a photo.
-    let folder = |path: &str| {
-        path.rsplit_once('/')
-            .map_or("", |(folder, _)| folder)
-            .to_string()
-    };
-    let folders: HashSet<String> = beside.not_gone.iter().map(|path| folder(path)).collect();
-    let mut absent = HashSet::new();
-    for listed in folders {
-        if !wanted() {
-            return Beside::default();
-        }
-        let names: HashSet<String> =
-            match if_there("cannot list iCloud's store", afc.list_dir(&listed)).await {
-                Ok(names) => names.unwrap_or_default().into_iter().collect(),
-                // Each of its files is asked about below instead.
-                Err(Fault::Refused(_)) => continue,
-                Err(Fault::Silent(reason)) => {
-                    beside.not_gone.retain(|path| !absent.contains(path));
-                    beside.missed = edited.len() + kept.len() - absent.len();
-                    beside.why = Some(reason);
-                    return beside;
-                }
-            };
-        absent.extend(
-            beside
-                .not_gone
-                .iter()
-                .filter(|path| {
-                    path.rsplit_once('/')
-                        .is_some_and(|(folder, name)| folder == listed && !names.contains(name))
-                })
-                .cloned(),
-        );
-    }
-    beside.not_gone.retain(|path| !absent.contains(path));
-    kept.retain(|(path, _)| !absent.contains(*path));
-
     // Those not yet answered.
     let mut left = edited.len() + kept.len();
 
+    // First, so iCloud's store, however large or slow, withholds no edit.
     for original in edited {
         if !wanted() {
             return Beside::default();
@@ -497,27 +487,104 @@ async fn look_beside(
         left -= 1;
     }
 
-    for (path, known) in kept {
+    // A library kept in iCloud can have tens of thousands of rows here with no
+    // file. Listing their few hundred folders rules those out; asking about
+    // each would take a round trip a photo. A listing also names the clip
+    // beside a Live Photo's still, which has no row of its own.
+    let rows: HashSet<&String> = kept.iter().map(|(path, _)| *path).collect();
+    let mut folders: HashMap<&str, Vec<(&String, &Known)>> = HashMap::new();
+    for (path, known) in &kept {
+        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        folders.entry(folder).or_default().push((path, known));
+    }
+    // Each file to ask about, with where its clip is, if it may have one.
+    let mut asked: Vec<(&String, &Known, Option<String>)> = Vec::new();
+    for (folder, files) in folders {
+        if !wanted() {
+            return Beside::default();
+        }
+        let names = match if_there("cannot list iCloud's store", afc.list_dir(folder)).await {
+            // Even an empty folder lists itself, so no names is no answer.
+            Ok(Some(names)) if names.is_empty() => None,
+            Ok(names) => Some(names.unwrap_or_default()),
+            Err(Fault::Refused(_)) => None,
+            Err(Fault::Silent(reason)) => {
+                beside.missed += left;
+                beside.why = Some(reason);
+                return beside;
+            }
+        };
+        // Not listed: each file is asked about instead, and each still's
+        // clip by the name it would have.
+        let Some(names) = names else {
+            asked.extend(files.into_iter().map(|(path, known)| {
+                let clip = path.rsplit_once('.').map(|(stem, _)| format!("{stem}.MOV"));
+                (path, known, clip)
+            }));
+            continue;
+        };
+        let listed: HashSet<String> = names
+            .iter()
+            .map(|name| format!("{folder}/{name}"))
+            .collect();
+        let clips: HashMap<String, &String> = listed
+            .iter()
+            .filter(|path| extension(path).as_deref() == Some("mov"))
+            .map(|path| (stem(path), path))
+            .collect();
+        for (path, known) in files {
+            if listed.contains(path) {
+                let clip = clips.get(&stem(path)).map(|clip| clip.to_string());
+                asked.push((path, known, clip));
+            } else {
+                beside.not_gone.remove(path);
+                left -= 1;
+            }
+        }
+    }
+
+    for (path, known, clip) in asked {
         if !wanted() {
             return Beside::default();
         }
         let Known::Kept {
             taken,
             kind,
+            edited,
             name,
             hidden,
             favorite,
-            unsure,
+            marked,
+            weighs,
         } = known
         else {
             continue;
         };
-        match if_there("cannot read an original", afc.get_file_info(path)).await {
-            Ok(Some(info)) => match unsure {
-                Some(0) => beside.unweighed += 1,
-                Some(size) if *size != info.size as u64 => beside.differ += 1,
+        let info = match if_there("cannot read an original", afc.get_file_info(path)).await {
+            Ok(info) => info,
+            Err(Fault::Refused(_)) => {
+                beside.missed += 1;
+                left -= 1;
+                continue;
+            }
+            Err(Fault::Silent(reason)) => {
+                beside.missed += left;
+                beside.why = Some(reason);
+                return beside;
+            }
+        };
+        let size = info.as_ref().map(|info| info.size as u64);
+        let whole = size == Some(*weighs);
+        match info {
+            None => {
+                beside.not_gone.remove(path);
+            }
+            Some(_) if !marked && *weighs == 0 => beside.unweighed += 1,
+            Some(_) if !marked && !whole => beside.differ += 1,
+            Some(info) => {
+                beside.marked_differ += usize::from(!whole && *weighs > 0);
                 // Its path, size and mtime are what the folder knows it by.
-                _ => beside.found.push(Media {
+                let photo = Media {
                     path: path.clone(),
                     name: name.clone(),
                     size: info.size as u64,
@@ -526,22 +593,93 @@ async fn look_beside(
                     kind: kind.unwrap_or(Kind::of(name)),
                     hidden: *hidden,
                     favorite: *favorite,
-                }),
-            },
-            Ok(None) => {
-                beside.not_gone.remove(path);
-            }
-            Err(Fault::Refused(_)) => beside.missed += 1,
-            Err(Fault::Silent(reason)) => {
-                beside.missed += left;
-                beside.why = Some(reason);
-                return beside;
+                };
+                // A video has no clip, and a file with a row of its own is
+                // found by that row.
+                let clip =
+                    clip.filter(|clip| Kind::of(path) == Kind::Photo && !rows.contains(clip));
+                match companions(afc, photo, clip, *edited, &mut beside).await {
+                    Ok(()) => {}
+                    Err(reason) => {
+                        beside.missed += left;
+                        beside.why = Some(reason);
+                        return beside;
+                    }
+                }
             }
         }
         left -= 1;
     }
 
     beside
+}
+
+/// Adds an original of iCloud's store to what was found, with its Live Photo's
+/// clip and its edit. One Photos says it has that is not there makes the photo
+/// incomplete, and one the phone refuses makes it missed: either way the
+/// folder is not up to date. The error is a phone that stopped answering.
+async fn companions(
+    afc: &mut AfcClient,
+    mut photo: Media,
+    clip: Option<String>,
+    edited: bool,
+    beside: &mut Beside,
+) -> Result<(), String> {
+    let expected = photo.kind == Kind::LivePhoto;
+    let clip = match clip {
+        Some(path) => live_clip(afc, &photo, path).await,
+        None => Ok(Vec::new()),
+    };
+    // A clip makes it a Live Photo, also where Photos does not say so.
+    if photo.kind == Kind::Photo && clip.as_ref().is_ok_and(|clip| !clip.is_empty()) {
+        photo.kind = Kind::LivePhoto;
+    }
+    beside.found.push(photo.clone());
+
+    let edit = match &clip {
+        Err(Fault::Silent(_)) => Ok(Vec::new()),
+        _ if edited => edits(afc, &photo).await,
+        _ => Ok(Vec::new()),
+    };
+
+    let (mut lacks, mut refused) = (false, false);
+    for (answer, expected) in [(clip, expected), (edit, edited)] {
+        match answer {
+            Ok(files) => {
+                lacks |= expected && files.is_empty();
+                beside.found.extend(files);
+            }
+            Err(Fault::Refused(_)) => refused = true,
+            Err(Fault::Silent(reason)) => return Err(reason),
+        }
+    }
+    if refused {
+        beside.missed += 1;
+    } else if lacks {
+        beside.incomplete += 1;
+    }
+    Ok(())
+}
+
+/// The clip of a Live Photo in iCloud's store: named, dated and sorted with
+/// its still. None when it is not there.
+async fn live_clip(afc: &mut AfcClient, still: &Media, path: String) -> Result<Vec<Media>, Fault> {
+    let info = if_there("cannot read a Live Photo's video", afc.get_file_info(&path)).await?;
+    let stem = still
+        .name
+        .rsplit_once('.')
+        .map_or(still.name.as_str(), |(stem, _)| stem);
+    Ok(info
+        .map(|info| Media {
+            path,
+            name: format!("{stem}.MOV"),
+            size: info.size as u64,
+            mtime: info.modified,
+            kind: Kind::LiveVideo,
+            ..still.clone()
+        })
+        .into_iter()
+        .collect())
 }
 
 /// Photos' render of one edited file: FullSizeRender.jpg, .heic or .mov,
@@ -774,14 +912,17 @@ pub enum Known {
     Kept {
         taken: Option<chrono::DateTime<chrono::FixedOffset>>,
         kind: Option<Kind>,
+        /// Edited in Photos, as above.
+        edited: bool,
         name: String,
         /// In the Hidden album.
         hidden: bool,
         favorite: bool,
-        /// Set when Photos does not say the original is on this phone, so the
-        /// phone is asked: what the original weighs, or 0 when Photos does
-        /// not say. A file of another size may be a smaller version of it.
-        unsure: Option<u64>,
+        /// Photos says the original is on this phone. When it does not, a
+        /// file of another size than `weighs` may be a smaller version.
+        marked: bool,
+        /// What the original weighs, or 0 when Photos does not say.
+        weighs: u64,
     },
     /// In Recently Deleted, where it stays in /DCIM for 30 days. Not
     /// imported; the window says how many there are.
@@ -1144,17 +1285,19 @@ pub fn read_photos(path: &Path) -> rusqlite::Result<(HashMap<String, Known>, boo
                 .map(|name| portable(&name))
                 .filter(|name| !name.is_empty())
                 .unwrap_or(file);
-            let said: bool = row.get(11)?;
+            let marked: bool = row.get(11)?;
             let weighs = u64::try_from(row.get::<_, i64>(12)?).unwrap_or(0);
             return Ok((
                 path,
                 Known::Kept {
                     taken,
                     kind,
+                    edited: edited.unwrap_or(false),
                     name,
                     hidden,
                     favorite,
-                    unsure: (!said).then_some(weighs),
+                    marked,
+                    weighs,
                 },
             ));
         }
@@ -1854,6 +1997,7 @@ impl<'a> Tally<'a> {
             range: crate::state::Range::Everything,
             away: None,
             doubtful: 0,
+            incomplete: 0,
             deleted: None,
             hidden: 0,
             name: String::new(),
@@ -3381,7 +3525,8 @@ mod tests {
         assert!(matches!(
             known["/PhotoData/CPLAssets/IMG_0005.HEIC"],
             Known::Kept {
-                unsure: Some(0),
+                marked: false,
+                weighs: 0,
                 ..
             }
         ));
@@ -3491,7 +3636,8 @@ mod tests {
         assert!(matches!(
             known["/PhotoData/CPLAssets/group7/E5F6.JPG"],
             Known::Kept {
-                unsure: Some(0),
+                marked: false,
+                weighs: 0,
                 ..
             }
         ));
@@ -3555,10 +3701,23 @@ mod tests {
         assert_eq!(gone(&known, &here, 1), 4);
     }
 
-    /// A phone that holds these files, over the connection AFC speaks. Any
-    /// folder in `mute` is never answered about.
-    fn phone_with(files: &[(&str, usize)], mute: &'static str) -> AfcClient {
+    /// How the made-up phone misbehaves about a path.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Acts {
+        /// Never answers about it, or anything in it.
+        Silent,
+        /// Refuses exactly this file or folder.
+        Refuses,
+        /// Lists the folder without a single name.
+        ListsNothing,
+    }
+
+    /// A phone that holds these files, over the connection AFC speaks, and
+    /// misbehaves about the paths in `acts`.
+    fn phone_with(files: &[(&str, usize)], acts: &[(&'static str, Acts)]) -> AfcClient {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let acts = acts.to_vec();
 
         let files: HashMap<String, usize> = files
             .iter()
@@ -3572,10 +3731,17 @@ mod tests {
                 let mut path = vec![0; word(8) as usize - 40];
                 theirs.read_exact(&mut path).await.unwrap();
                 let path = String::from_utf8(path).unwrap();
-                if !mute.is_empty() && path.starts_with(mute) {
+                let does = |what: Acts| acts.contains(&(path.as_str(), what));
+                if acts
+                    .iter()
+                    .any(|(at, act)| *act == Acts::Silent && path.starts_with(at))
+                {
                     std::future::pending::<()>().await;
                 }
+                let refused = does(Acts::Refuses);
                 let answer = match word(32) {
+                    _ if refused => None,
+                    3 if does(Acts::ListsNothing) => Some(String::new()),
                     // ReadDir.
                     3 => {
                         let names: Vec<&str> = files
@@ -3593,10 +3759,14 @@ mod tests {
                     }),
                     other => panic!("not a question of this test: {other}"),
                 };
-                // Data, or a status: 8 is "object not found".
+                // Data, or a status: 8 is "object not found", 10 "permission
+                // denied".
                 let (operation, status, body) = match answer {
                     Some(body) => (2u64, Vec::new(), body.into_bytes()),
-                    None => (1, 8u64.to_le_bytes().to_vec(), Vec::new()),
+                    None => {
+                        let code: u64 = if refused { 10 } else { 8 };
+                        (1, code.to_le_bytes().to_vec(), Vec::new())
+                    }
                 };
                 let header = 40 + status.len() as u64;
                 let mut out = head[..8].to_vec();
@@ -3658,7 +3828,7 @@ mod tests {
     #[tokio::test]
     async fn what_is_on_the_phone_is_not_called_only_in_icloud() {
         let known = unmarked("unmarked");
-        let mut afc = phone_with(&UNMARKED, "");
+        let mut afc = phone_with(&UNMARKED, &[]);
         let beside = look_beside(&mut afc, Vec::new(), known.iter().collect(), &|| true).await;
 
         let [photo] = &beside.found[..] else {
@@ -3696,12 +3866,283 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_silent_phone_does_not_make_a_photo_icloud_s() {
         let known = unmarked("unmarked-silent");
-        let mut afc = phone_with(&UNMARKED, "/PhotoData/CPLAssets");
+        let mut afc = phone_with(&UNMARKED, &[("/PhotoData/CPLAssets", Acts::Silent)]);
         let beside = look_beside(&mut afc, Vec::new(), known.iter().collect(), &|| true).await;
 
         assert_eq!(beside.missed, 5);
         assert!(beside.found.is_empty() && beside.why.is_some());
         assert_eq!(gone(&known, &beside.not_gone, beside.missed), 0);
+    }
+
+    /// What `walk` tells the window of this phone, whose camera roll holds
+    /// `media`: the same steps, without the app around them.
+    async fn walked(phone: AfcClient, media: Vec<Media>, known: &HashMap<String, Known>) -> Walked {
+        let found = beside(async { Ok(phone) }, &media, known, &|| true, || true)
+            .await
+            .unwrap_or_else(|need| panic!("{need}"));
+        let here = media.iter().map(|file| file.path.clone()).collect();
+        gather(media, here, Some(known), found, None, true)
+    }
+
+    /// The counts the window goes by: missed, away, doubtful and incomplete.
+    fn counts(walked: &Walked) -> (usize, Option<usize>, usize, usize) {
+        (
+            walked.missed,
+            walked.away,
+            walked.doubtful,
+            walked.incomplete,
+        )
+    }
+
+    fn paths(walked: &Walked) -> Vec<&str> {
+        let mut paths: Vec<_> = walked.media.iter().map(|file| file.path.as_str()).collect();
+        paths.sort();
+        paths
+    }
+
+    /// What was found in iCloud's store and left out reaches the window, and
+    /// is not also counted as only in iCloud.
+    #[tokio::test]
+    async fn what_was_left_out_reaches_the_window() {
+        let known = unmarked("gathered");
+        let walked = walked(phone_with(&UNMARKED, &[]), Vec::new(), &known).await;
+
+        // Doubtful: SMALLER and UNSAID. Away: ABSENT and NOFOLDER.
+        assert_eq!(counts(&walked), (0, Some(2), 2, 0));
+        assert_eq!(paths(&walked), ["/PhotoData/CPLAssets/group7/WHOLE.JPG"]);
+    }
+
+    /// A folder that will not be listed, or is listed without a single name,
+    /// has not said its photos are gone: each is asked about.
+    #[tokio::test]
+    async fn an_unlisted_folder_is_asked_file_by_file() {
+        for act in [Acts::Refuses, Acts::ListsNothing] {
+            let known = unmarked("unlisted");
+            let phone = phone_with(&UNMARKED, &[("/PhotoData/CPLAssets/group7", act)]);
+            let walked = walked(phone, Vec::new(), &known).await;
+
+            assert_eq!(counts(&walked), (0, Some(2), 2, 0));
+            assert_eq!(paths(&walked), ["/PhotoData/CPLAssets/group7/WHOLE.JPG"]);
+        }
+    }
+
+    /// One file the phone will not tell of is missed, and only that one.
+    #[tokio::test]
+    async fn a_refused_original_is_missed() {
+        let known = unmarked("refused");
+        let phone = phone_with(
+            &UNMARKED,
+            &[("/PhotoData/CPLAssets/group7/WHOLE.JPG", Acts::Refuses)],
+        );
+        let walked = walked(phone, Vec::new(), &known).await;
+
+        assert_eq!(counts(&walked), (1, Some(2), 2, 0));
+        assert!(walked.media.is_empty());
+    }
+
+    /// The folder was listed, and the phone goes silent at a file in it. That
+    /// one at least is missed; what the listing ruled out is not.
+    #[tokio::test(start_paused = true)]
+    async fn silence_at_a_file_is_missed() {
+        let known = unmarked("silent-file");
+        let phone = phone_with(
+            &UNMARKED[..1],
+            &[("/PhotoData/CPLAssets/group7/WHOLE.JPG", Acts::Silent)],
+        );
+        let walked = walked(phone, Vec::new(), &known).await;
+
+        assert_eq!(counts(&walked), (1, Some(4), 0, 0));
+        assert!(walked.media.is_empty());
+    }
+
+    /// Without a connection nothing was asked, so nothing is only in iCloud.
+    #[tokio::test]
+    async fn without_a_connection_no_photo_is_called_icloud_s() {
+        let known = unmarked("unconnected");
+        let failed = async {
+            Err(Need::Failed {
+                reason: "made up".into(),
+            })
+        };
+        let found = beside(failed, &[], &known, &|| true, || true)
+            .await
+            .unwrap_or_else(|need| panic!("{need}"));
+        let walked = gather(Vec::new(), HashSet::new(), Some(&known), found, None, true);
+
+        assert_eq!(counts(&walked), (5, Some(0), 0, 0));
+    }
+
+    /// Photos of iCloud's store with something beside them: a Live Photo, an
+    /// edited photo, and a Live Photo that was edited. All marked as here.
+    fn with_companions(test: &str) -> HashMap<String, Known> {
+        let dir = std::env::temp_dir().join(format!("rollport-{test}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Photos.sqlite");
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE ZASSET (Z_PK INTEGER PRIMARY KEY, ZDIRECTORY VARCHAR,
+                     ZFILENAME VARCHAR, ZDATECREATED TIMESTAMP, ZCLOUDLOCALSTATE INTEGER,
+                     ZHIDDEN INTEGER, ZKINDSUBTYPE INTEGER, ZADJUSTMENTSSTATE INTEGER);
+                 CREATE TABLE ZADDITIONALASSETATTRIBUTES (Z_PK INTEGER PRIMARY KEY,
+                     ZASSET INTEGER, ZORIGINALFILENAME VARCHAR, ZORIGINALFILESIZE INTEGER);
+                 INSERT INTO ZASSET VALUES
+                     (1, 'PhotoData/CPLAssets/group1', 'LIVE.HEIC', 810000000, 1, 0, 2, 0),
+                     (2, 'PhotoData/CPLAssets/group1', 'EDITED.JPG', 810000000, 1, 0, 0, 2),
+                     (3, 'PhotoData/CPLAssets/group1', 'BOTH.HEIC', 810000000, 1, 0, 2, 2);
+                 INSERT INTO ZADDITIONALASSETATTRIBUTES VALUES
+                     (1, 1, 'IMG_0001.HEIC', 100), (2, 2, 'IMG_0002.JPG', 100),
+                     (3, 3, 'IMG_0003.HEIC', 100);",
+            )
+            .unwrap();
+        let (known, _) = read_photos(&path).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        known
+    }
+
+    const LIVE_CLIP: &str = "/PhotoData/CPLAssets/group1/LIVE.MOV";
+    const EDIT: &str =
+        "/PhotoData/Mutations/PhotoData/CPLAssets/group1/EDITED/Adjustments/FullSizeRender.jpg";
+    const COMPANIONS: [(&str, usize); 7] = [
+        ("/PhotoData/CPLAssets/group1/LIVE.HEIC", 100),
+        ("/PhotoData/CPLAssets/group1/EDITED.JPG", 100),
+        ("/PhotoData/CPLAssets/group1/BOTH.HEIC", 100),
+        (LIVE_CLIP, 200),
+        ("/PhotoData/CPLAssets/group1/BOTH.MOV", 200),
+        (EDIT, 300),
+        (
+            "/PhotoData/Mutations/PhotoData/CPLAssets/group1/BOTH/Adjustments/FullSizeRender.heic",
+            300,
+        ),
+    ];
+
+    /// All of them but one.
+    fn companions_without(gone: &str) -> Vec<(&'static str, usize)> {
+        COMPANIONS
+            .into_iter()
+            .filter(|(path, _)| *path != gone)
+            .collect()
+    }
+
+    /// A Live Photo's clip and an edit come along with a photo of iCloud's
+    /// store as with one taken here, also when its folder will not be listed.
+    #[tokio::test]
+    async fn clips_and_edits_of_icloud_originals_are_found() {
+        for acts in [
+            &[][..],
+            &[("/PhotoData/CPLAssets/group1", Acts::Refuses)][..],
+        ] {
+            let known = with_companions("companions");
+            let walked = walked(phone_with(&COMPANIONS, acts), Vec::new(), &known).await;
+
+            assert_eq!(counts(&walked), (0, Some(0), 0, 0));
+            let mut all: Vec<_> = COMPANIONS.iter().map(|(path, _)| *path).collect();
+            all.sort();
+            assert_eq!(paths(&walked), all);
+
+            let named = |path: &str| {
+                let file = walked.media.iter().find(|file| file.path == path).unwrap();
+                (file.name.as_str(), file.kind)
+            };
+            assert!(named(LIVE_CLIP) == ("IMG_0001.MOV", Kind::LiveVideo));
+            assert!(named(COMPANIONS[0].0) == ("IMG_0001.HEIC", Kind::LivePhoto));
+            assert_eq!(named(EDIT).0, edited_name("IMG_0002.JPG", EDIT));
+            // One item each, however many files.
+            let owners: HashSet<_> = walked.media.iter().map(|file| file.owner()).collect();
+            assert_eq!(owners.len(), 3);
+        }
+    }
+
+    /// A clip beside a photo comes along, and makes it a Live Photo, also
+    /// where Photos does not say that it is one.
+    #[tokio::test]
+    async fn a_clip_photos_does_not_tell_of_is_found() {
+        let mut known = with_companions("untold");
+        known.retain(|path, _| path == COMPANIONS[0].0);
+        for photo in known.values_mut() {
+            if let Known::Kept { kind, .. } = photo {
+                *kind = None;
+            }
+        }
+        let walked = walked(phone_with(&COMPANIONS, &[]), Vec::new(), &known).await;
+
+        assert_eq!(paths(&walked), [COMPANIONS[0].0, LIVE_CLIP]);
+        assert!(walked.media[0].kind == Kind::LivePhoto);
+        assert_eq!(counts(&walked), (0, Some(0), 0, 0));
+    }
+
+    /// Photos says there is a clip or an edit, and it is not there: the photo
+    /// comes along and is counted as incomplete, so the folder is not up to
+    /// date.
+    #[tokio::test]
+    async fn an_absent_clip_or_edit_makes_a_photo_incomplete() {
+        for gone in [LIVE_CLIP, EDIT] {
+            let known = with_companions("incomplete");
+            let phone = phone_with(&companions_without(gone), &[]);
+            let walked = walked(phone, Vec::new(), &known).await;
+
+            assert_eq!(counts(&walked), (0, Some(0), 0, 1), "{gone}");
+            assert_eq!(walked.media.len(), 6);
+        }
+    }
+
+    /// One the phone refuses, or goes silent at, is missed: it may be there.
+    #[tokio::test(start_paused = true)]
+    async fn a_clip_or_edit_that_cannot_be_read_is_missed() {
+        for unread in [LIVE_CLIP, EDIT] {
+            let known = with_companions("unread");
+            let phone = phone_with(&COMPANIONS, &[(unread, Acts::Refuses)]);
+            let refused = walked(phone, Vec::new(), &known).await;
+            assert_eq!(counts(&refused), (1, Some(0), 0, 0), "{unread}");
+            assert_eq!(refused.media.len(), 6);
+
+            let phone = phone_with(&COMPANIONS, &[(unread, Acts::Silent)]);
+            let silent = walked(phone, Vec::new(), &known).await;
+            assert!(silent.missed > 0, "{unread}");
+        }
+    }
+
+    /// iCloud's store never answers, and the edit of a photo taken here still
+    /// comes along.
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_store_withholds_no_edit() {
+        const RENDER: &str =
+            "/PhotoData/Mutations/DCIM/100APPLE/IMG_0001/Adjustments/FullSizeRender.jpg";
+        let mut known = unmarked("silent-store");
+        known.insert(
+            "/DCIM/100APPLE/IMG_0001.JPG".into(),
+            Known::Taken {
+                taken: None,
+                kind: None,
+                edited: true,
+                hidden: false,
+                favorite: false,
+            },
+        );
+        let taken = Media {
+            path: "/DCIM/100APPLE/IMG_0001.JPG".into(),
+            ..tallied("IMG_0001.JPG", Kind::Photo)
+        };
+        let phone = phone_with(&[(RENDER, 300)], &[("/PhotoData/CPLAssets", Acts::Silent)]);
+        let walked = walked(phone, vec![taken], &known).await;
+
+        assert_eq!(paths(&walked), ["/DCIM/100APPLE/IMG_0001.JPG", RENDER]);
+        assert_eq!(walked.missed, 5);
+    }
+
+    /// Photos' word that an original is here still stands against another
+    /// size, but the log counts it.
+    #[tokio::test]
+    async fn a_marked_original_of_another_size_is_taken_and_counted() {
+        let known = with_companions("marked");
+        let mut files = companions_without(COMPANIONS[1].0);
+        files.push((COMPANIONS[1].0, 90));
+        let mut afc = phone_with(&files, &[]);
+        let beside = look_beside(&mut afc, Vec::new(), known.iter().collect(), &|| true).await;
+
+        assert_eq!((beside.marked_differ, beside.differ), (1, 0));
+        assert_eq!(beside.found.len(), 7);
     }
 
     /// What is in Recently Deleted stays on the phone, and is counted

@@ -59,6 +59,7 @@ const read = (
     missed,
     away: 0,
     doubtful: 0,
+    incomplete: 0,
     deleted: 0,
     counts: kinds(fresh),
     hidden: 0,
@@ -98,6 +99,7 @@ const finished = (changes: Partial<Report> = {}): Flow["run"] =>
         range: { range: "everything" },
         away: 0,
         doubtful: 0,
+        incomplete: 0,
         deleted: 0,
         hidden: 0,
         ...changes,
@@ -1161,16 +1163,41 @@ describe("photos whose originals are not on the iPhone", () => {
         const shown = screen(flow({ roll }))
         assert.ok(shown.screen === "current")
         assert.doesNotMatch(shown.title, /up to date/i)
-        assert.match(shown.away ?? "", /^4 on this iPhone are not copied/)
+        assert.match(
+            shown.away ?? "",
+            /^4 photos on this iPhone are not in your folder/,
+        )
         assert.doesNotMatch(shown.away ?? "", /iCloud/)
 
         const ready = screen(flow({ roll: { ...read(3), doubtful: 4 } }))
         assert.ok(ready.screen === "ready")
-        assert.match(ready.warning?.text ?? "", /^4 on this iPhone/)
+        assert.match(ready.warning?.text ?? "", /^4 photos on this iPhone/)
 
         const run = finished({ doubtful: 1 })
         const gone = done(flow({ run, source: missing, roll: null }))
-        assert.match(gone.away ?? "", /^1 on this iPhone is not copied/)
+        assert.match(
+            gone.away ?? "",
+            /^1 photo on this iPhone is not in your folder/,
+        )
+    })
+
+    test("a missing Live Photo video or edit is not up to date", () => {
+        const roll = { ...read(0), incomplete: 2 }
+        const shown = screen(flow({ roll }))
+        assert.ok(shown.screen === "current")
+        assert.equal(shown.title, "Nothing new to import")
+        assert.match(
+            shown.away ?? "",
+            /^2 photos .* edit .* not in your folder/,
+        )
+
+        const ready = screen(flow({ roll: { ...read(3), incomplete: 2 } }))
+        assert.ok(ready.screen === "ready")
+        assert.match(ready.warning?.text ?? "", /^2 photos .* edit/)
+
+        const run = finished({ incomplete: 1 })
+        const gone = done(flow({ run, source: missing, roll: null }))
+        assert.match(gone.away ?? "", /^1 photo .* not in your folder/)
     })
 
     test("a report of an import says it too", () => {
