@@ -144,3 +144,11 @@ guess later. Add to it; do not rewrite history.
     Photos shows and no import takes is counted: rows of Photos.sqlite whose
     file is not there, or that Photos marks as iCloud's.
     With any, the app does not say "Up to date".
+
+25. **The iPhone says whether a file is on it, not Photos' record.** Photos does
+    not mark every original from iCloud's store that is on the phone, as
+    a real one showed. So the phone is asked, and only what it
+    does not have is counted as iCloud's. An unmarked file is imported if its
+    size is the one Photos gives for the original. If the size differs or is
+    not given, it may be a smaller version: it is not copied, and the window
+    says so apart from what is in iCloud.

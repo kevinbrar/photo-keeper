@@ -417,6 +417,9 @@ pub struct Walked {
     /// their originals are most likely only in iCloud. None when they could
     /// not be counted.
     pub away: Option<usize>,
+    /// Files of iCloud's store that are on the phone and left out, as they
+    /// may be smaller versions of their photos.
+    pub doubtful: usize,
     /// Photos and videos on the phone that are in Recently Deleted, which no
     /// import takes. None when Photos' record could not be read.
     pub deleted: Option<usize>,
@@ -945,6 +948,7 @@ impl Report {
             name: String::new(),
             range: Range::Everything,
             away: None,
+            doubtful: 0,
             deleted: None,
             hidden: 0,
             details: String::new(),
@@ -995,6 +999,8 @@ pub enum Run {
         #[serde(skip)]
         away: Option<usize>,
         #[serde(skip)]
+        doubtful: usize,
+        #[serde(skip)]
         deleted: Option<usize>,
         #[serde(skip)]
         hidden: usize,
@@ -1025,10 +1031,11 @@ pub struct Report {
     /// That phone's name, so a report waiting for it can ask for it by name
     /// once it has left.
     pub name: String,
-    /// The dates it was asked for, and `Walked::away` as it began. The phone
-    /// may have left, and its camera roll with it.
+    /// The dates it was asked for, and `Walked::away` and `doubtful` as it
+    /// began. The phone may have left, and its camera roll with it.
     pub range: Range,
     pub away: Option<usize>,
+    pub doubtful: usize,
     /// `Walked::deleted` as it began, and how many new photos and videos of
     /// its dates and kinds it left in the Hidden album.
     pub deleted: Option<usize>,
@@ -1238,6 +1245,9 @@ pub enum RollView {
         /// Photos and videos Photos shows that are not here to be copied, of
         /// any date and kind; none when they could not be counted.
         away: Option<usize>,
+        /// Files on the phone, of any date and kind, that no import takes: they
+        /// may be smaller versions of photos whose originals are in iCloud.
+        doubtful: usize,
         /// Photos and videos on the phone that are in Recently Deleted, of
         /// any date and kind, imported before or not. None when Photos was not
         /// read.
@@ -2120,7 +2130,7 @@ impl State {
             about: about(version, walked.undated.as_deref(), self.range),
         };
         let name = name.clone();
-        let (away, deleted) = (walked.away, walked.deleted);
+        let (away, doubtful, deleted) = (walked.away, walked.doubtful, walked.deleted);
         let takes = facts.settings.takes;
         let hidden = if takes.hidden() {
             0
@@ -2157,6 +2167,7 @@ impl State {
             name,
             range: self.range,
             away,
+            doubtful,
             deleted,
             hidden,
         });
@@ -2192,20 +2203,22 @@ impl State {
                 End::Done => report.trouble.is_some(),
                 _ => false,
             };
-        let (name, range, away, deleted, hidden) = match &self.run {
+        let (name, range, away, doubtful, deleted, hidden) = match &self.run {
             Some(Run::Copying {
                 name,
                 range,
                 away,
+                doubtful,
                 deleted,
                 hidden,
                 ..
-            }) => (name.clone(), *range, *away, *deleted, *hidden),
-            _ => (String::new(), Range::Everything, None, None, 0),
+            }) => (name.clone(), *range, *away, *doubtful, *deleted, *hidden),
+            _ => (String::new(), Range::Everything, None, 0, None, 0),
         };
         let report = Report {
             range,
             away,
+            doubtful,
             deleted,
             hidden,
             ..report
@@ -2411,6 +2424,7 @@ impl State {
             favorites_available: walked.favorites_available,
             missed: walked.missed,
             away: walked.away,
+            doubtful: walked.doubtful,
             deleted: walked.deleted,
             counts: counts(
                 fresh
@@ -2969,6 +2983,7 @@ mod tests {
             at,
             Ok(Walked {
                 away: Some(4120),
+                doubtful: 2,
                 deleted: Some(3),
                 ..walked(roll)
             }),
@@ -2985,7 +3000,7 @@ mod tests {
             panic!("no report");
         };
         assert!(report.range == everything);
-        assert_eq!(report.away, Some(4120));
+        assert_eq!((report.away, report.doubtful), (Some(4120), 2));
         assert_eq!((report.deleted, report.hidden), (Some(3), 1));
     }
 
@@ -3268,6 +3283,33 @@ mod tests {
         assert_eq!(paths, ["/DCIM/100APPLE/IMG_0001.HEIC"]);
     }
 
+    /// A hidden photo from iCloud's store follows the Hidden album setting like
+    /// one in /DCIM: counted as hidden, not as iCloud's, and copied only when on.
+    #[test]
+    fn a_hidden_photo_of_icloud_s_store_follows_the_setting() {
+        let path = "/PhotoData/CPLAssets/group7/WHOLE.JPG";
+        let roll = || {
+            let mut photo = media(path, 1);
+            photo.hidden = true;
+            vec![photo]
+        };
+
+        let mut off = state(vec![phone("a")]);
+        open(&mut off, folder(HashSet::new()));
+        read(&mut off, roll());
+        assert_eq!(hidden_count(&off), 1);
+        let Some(RollView::Done { new, away, .. }) = off.view().roll else {
+            panic!("the camera roll should be read");
+        };
+        assert_eq!((new.items, away), (0, Some(0)));
+
+        let mut on = state(vec![phone("a")]);
+        open(&mut on, takes_hidden());
+        read(&mut on, roll());
+        let import = on.start_import().expect("the copy should start");
+        assert_eq!(import.media[0].path, path);
+    }
+
     #[test]
     fn an_import_copies_each_photos_files_together() {
         let mut state = state(vec![phone("a")]);
@@ -3421,6 +3463,7 @@ mod tests {
             undated: None,
             missed: 0,
             away: Some(0),
+            doubtful: 0,
             deleted: Some(0),
             favorites_available: true,
         }
@@ -3465,6 +3508,7 @@ mod tests {
             udid: "a".into(),
             range: Range::Everything,
             away: None,
+            doubtful: 0,
             deleted: None,
             hidden: 0,
             name: String::new(),
@@ -4685,6 +4729,7 @@ mod tests {
             at,
             Ok(Walked {
                 away: Some(4120),
+                doubtful: 2,
                 deleted: Some(1250),
                 ..walked(roll())
             }),

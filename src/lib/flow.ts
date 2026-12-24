@@ -57,6 +57,9 @@ export type Roll =
           /// Photos and videos Photos shows that are not here to be copied,
           /// of any date and kind; null when they could not be counted.
           away: number | null
+          /// Files on the phone that no import takes, as they may be smaller
+          /// versions of their photos.
+          doubtful: number
           /// Photos and videos on the phone that are in Recently Deleted, of
           /// any date and kind, imported before or not. Null when Photos was not
           /// read.
@@ -90,6 +93,7 @@ export type Report = {
     /// The dates it was asked for, and what was away when it began.
     range: Range
     away: number | null
+    doubtful: number
     /// What it left in Recently Deleted, and new in the Hidden album.
     deleted: number | null
     hidden: number
@@ -508,13 +512,23 @@ export const ICLOUD =
 /// What Photos lists and no import from this iPhone can copy, said with a
 /// number wherever the window says it is done: 302 of 5,000 is not a library.
 /// The app knows that it does not copy them; where they are is Photos' word.
-export function awayWords(away: number | null) {
-    if (away === null)
-        return "Photos may hold more in iCloud than is stored on this iPhone. Those are not copied."
-    if (away === 0) return null
-    return away === 1
-        ? "1 more in Photos is not copied. Its original is most likely only in iCloud."
-        : `${count(away)} more in Photos are not copied. Their originals are most likely only in iCloud.`
+/// The doubtful ones are on the iPhone, so they are never said to be in iCloud.
+export function awayWords(away: number | null, doubtful: number) {
+    const words = [
+        away === null
+            ? "Photos may hold more in iCloud than is stored on this iPhone. Those are not copied."
+            : away === 0
+              ? null
+              : away === 1
+                ? "1 more in Photos is not copied. Its original is most likely only in iCloud."
+                : `${count(away)} more in Photos are not copied. Their originals are most likely only in iCloud.`,
+        doubtful === 0
+            ? null
+            : doubtful === 1
+              ? "1 on this iPhone is not copied: it may be a smaller version of the photo."
+              : `${count(doubtful)} on this iPhone are not copied: they may be smaller versions of the photos.`,
+    ].filter(Boolean)
+    return words.length > 0 ? words.join(" ") : null
 }
 
 /// What is on the iPhone and left there on purpose: unsaid, thousands of
@@ -996,13 +1010,13 @@ export function screen(flow: Flow): Screen {
         return {
             screen: "current",
             title:
-                roll.away !== 0
+                roll.away !== 0 || roll.doubtful > 0
                     ? // Of these dates and media types; more may wait outside.
                       "Nothing new to import"
                     : flow.favoritesOnly
                       ? "Favorites up to date"
                       : "Up to date",
-            away: awayWords(roll.away),
+            away: awayWords(roll.away, roll.doubtful),
             held: heldWords(roll.deleted, hidden),
             badge: "done",
             blocked: installing(flow),
@@ -1048,14 +1062,17 @@ export function screen(flow: Flow): Screen {
                     ? {
                           tone: "note",
                           text: [
-                              awayWords(roll.away),
+                              awayWords(roll.away, roll.doubtful),
                               "If the connection to the network drive drops, the import stops. You can continue it later.",
                           ]
                               .filter(Boolean)
                               .join(" "),
                       }
-                    : roll.away !== 0
-                      ? { tone: "note", text: awayWords(roll.away)! }
+                    : roll.away !== 0 || roll.doubtful > 0
+                      ? {
+                            tone: "note",
+                            text: awayWords(roll.away, roll.doubtful)!,
+                        }
                       : null,
     }
 }
@@ -1169,7 +1186,10 @@ function report(
                   ? "Continue"
                   : "Import",
         other: other && { udid: other.udid, name: other.name },
-        away: awayWords(roll?.roll === "done" ? roll.away : run.away),
+        away:
+            roll?.roll === "done"
+                ? awayWords(roll.away, roll.doubtful)
+                : awayWords(run.away, run.doubtful),
         held,
         dates: takenWhen(run.range),
     } as const

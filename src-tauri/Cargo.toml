@@ -43,3 +43,6 @@ webkit2gtk = "3"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101.0", features = ["Win32_Storage_FileSystem", "Win32_System_WindowsProgramming"] }
 
+[dev-dependencies]
+# Time that passes at once, for a test of a phone that does not answer.
+tokio = { version = "1", features = ["test-util"] }

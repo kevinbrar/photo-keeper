@@ -58,6 +58,7 @@ const read = (
     undated,
     missed,
     away: 0,
+    doubtful: 0,
     deleted: 0,
     counts: kinds(fresh),
     hidden: 0,
@@ -96,6 +97,7 @@ const finished = (changes: Partial<Report> = {}): Flow["run"] =>
         details: "",
         range: { range: "everything" },
         away: 0,
+        doubtful: 0,
         deleted: 0,
         hidden: 0,
         ...changes,
@@ -1152,6 +1154,23 @@ describe("photos whose originals are not on the iPhone", () => {
         assert.ok(shown.screen === "current")
         assert.equal(shown.title, "Up to date")
         assert.equal(shown.away, null)
+    })
+
+    test("what is on the iPhone but may be smaller is not called iCloud's", () => {
+        const roll = { ...read(0), doubtful: 4 }
+        const shown = screen(flow({ roll }))
+        assert.ok(shown.screen === "current")
+        assert.doesNotMatch(shown.title, /up to date/i)
+        assert.match(shown.away ?? "", /^4 on this iPhone are not copied/)
+        assert.doesNotMatch(shown.away ?? "", /iCloud/)
+
+        const ready = screen(flow({ roll: { ...read(3), doubtful: 4 } }))
+        assert.ok(ready.screen === "ready")
+        assert.match(ready.warning?.text ?? "", /^4 on this iPhone/)
+
+        const run = finished({ doubtful: 1 })
+        const gone = done(flow({ run, source: missing, roll: null }))
+        assert.match(gone.away ?? "", /^1 on this iPhone is not copied/)
     })
 
     test("a report of an import says it too", () => {

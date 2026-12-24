@@ -43,9 +43,13 @@
 - A first real import on Linux: an iPhone with iOS 26.6, 307 files to NTFS, all
   matching their checksums afterwards.
 - Photos that Photos shows and no import takes, most likely because they are only
-  in iCloud, are counted and said. Tested with
-  made-up databases; the number has not been compared with a real iPhone's
-  Photos app yet. The log has it, under "Photos shows".
+  in iCloud, are counted and said. Whether a file is there is asked of the
+  iPhone, not taken from Photos' record, which does not mark every file it has.
+  A file it does not mark is imported if its size is the original's. If not,
+  it may be a smaller version: it is not copied, and counted apart from
+  iCloud's. Tested with made-up databases and a made-up iPhone; not yet with a
+  real one, nor the number compared with its Photos app. The log has them,
+  under "Photos shows" and "left out from iCloud's store".
 - The import window says how many photos and videos on the iPhone an import
   does not take because they are in Recently Deleted, or hidden while Hidden
   album is off.
