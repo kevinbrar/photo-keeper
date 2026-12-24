@@ -282,7 +282,7 @@ describe("the report's title, badge and words", () => {
         assert.equal(shown.badge, "trouble")
         assert.match(
             shown.detail,
-            /2 edits or iCloud originals could not be read/,
+            /2 edits, Live Photo videos or iCloud originals could not be read/,
         )
         assert.doesNotMatch(shown.detail, /stored only/)
         assert.match(shown.after, /Check again/)
@@ -775,7 +775,10 @@ describe("which screen wins", () => {
     test("nothing new, but edits unread: never Up to date", () => {
         const shown = screen(flow({ roll: read(0, 0, false, 1) }))
         assert.ok(shown.screen === "prompt")
-        assert.match(shown.said.detail, /^1 edit or iCloud original could not/)
+        assert.match(
+            shown.said.detail,
+            /^1 edit, Live Photo video or iCloud original could not/,
+        )
     })
 
     test("edits that could not be read are said under Import", () => {
@@ -783,7 +786,7 @@ describe("which screen wins", () => {
         assert.ok(shown.screen === "ready")
         assert.equal(
             shown.warning?.text,
-            "2 edits or iCloud originals could not be read.",
+            "2 edits, Live Photo videos or iCloud originals could not be read.",
         )
         assert.equal(shown.warning?.again, true)
     })
@@ -1165,19 +1168,22 @@ describe("photos whose originals are not on the iPhone", () => {
         assert.doesNotMatch(shown.title, /up to date/i)
         assert.match(
             shown.away ?? "",
-            /^4 photos on this iPhone are not in your folder/,
+            /^4 photos or videos on this iPhone are not copied/,
         )
         assert.doesNotMatch(shown.away ?? "", /iCloud/)
 
         const ready = screen(flow({ roll: { ...read(3), doubtful: 4 } }))
         assert.ok(ready.screen === "ready")
-        assert.match(ready.warning?.text ?? "", /^4 photos on this iPhone/)
+        assert.match(
+            ready.warning?.text ?? "",
+            /^4 photos or videos on this iPhone/,
+        )
 
         const run = finished({ doubtful: 1 })
         const gone = done(flow({ run, source: missing, roll: null }))
         assert.match(
             gone.away ?? "",
-            /^1 photo on this iPhone is not in your folder/,
+            /^1 photo or video on this iPhone is not copied/,
         )
     })
 
@@ -1188,16 +1194,19 @@ describe("photos whose originals are not on the iPhone", () => {
         assert.equal(shown.title, "Nothing new to import")
         assert.match(
             shown.away ?? "",
-            /^2 photos .* edit .* not in your folder/,
+            /^2 photos or videos have an edit .* that part is not copied/,
         )
 
         const ready = screen(flow({ roll: { ...read(3), incomplete: 2 } }))
         assert.ok(ready.screen === "ready")
-        assert.match(ready.warning?.text ?? "", /^2 photos .* edit/)
+        assert.match(ready.warning?.text ?? "", /^2 photos or videos .* edit/)
 
         const run = finished({ incomplete: 1 })
         const gone = done(flow({ run, source: missing, roll: null }))
-        assert.match(gone.away ?? "", /^1 photo .* not in your folder/)
+        assert.match(
+            gone.away ?? "",
+            /^1 photo or video has an edit .* that part is not copied/,
+        )
     })
 
     test("a report of an import says it too", () => {

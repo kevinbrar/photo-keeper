@@ -153,4 +153,7 @@ guess later. Add to it; do not rewrite history.
     not given, it may be a smaller version: it is not copied, and the window
     says so apart from what is in iCloud. A Live Photo's video or an edit that
     Photos lists and the phone does not have makes the photo incomplete: it is
-    copied, and the window says what is missing instead of "Up to date".
+    copied, and the window says what is missing instead of "Up to date". An edited
+    video without its edited photo is such a missing edit. An edited photo
+    without its edited video is not: Live may have been turned off in Photos,
+    so only the log says it.

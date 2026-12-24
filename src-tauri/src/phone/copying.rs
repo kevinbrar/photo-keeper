@@ -60,7 +60,7 @@ fn media(path: &str, size: usize) -> Media {
 }
 
 fn job(dir: &Path) -> Job {
-    Job::new("", dir, "{mtime:%Y}/{mtime:%m}/{name}", Vec::new(), Arc::default())
+    Job::new("", dir, "{mtime:%Y}/{mtime:%m}/{name}", Vec::new(), Vec::new(), Arc::default())
 }
 
 fn list(dir: &Path) -> Vec<(String, u64)> {

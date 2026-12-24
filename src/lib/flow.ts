@@ -536,13 +536,13 @@ export function awayWords({
         doubtful === 0
             ? null
             : doubtful === 1
-              ? "1 photo on this iPhone is not in your folder. The file here may be a smaller version, so it is not copied."
-              : `${count(doubtful)} photos on this iPhone are not in your folder. The files here may be smaller versions, so they are not copied.`,
+              ? "1 photo or video on this iPhone is not copied, as the file here may be a smaller version."
+              : `${count(doubtful)} photos or videos on this iPhone are not copied, as the files here may be smaller versions.`,
         incomplete === 0
             ? null
             : incomplete === 1
-              ? "1 photo has a Live Photo video or an edit that was not found on this iPhone and is not in your folder."
-              : `${count(incomplete)} photos have a Live Photo video or an edit that was not found on this iPhone and is not in your folder.`,
+              ? "1 photo or video has an edit or a Live Photo video that was not found on this iPhone, so that part is not copied."
+              : `${count(incomplete)} photos or videos have an edit or a Live Photo video that was not found on this iPhone, so that part is not copied.`,
     ].filter(Boolean)
     return words.length > 0 ? words.join(" ") : null
 }
@@ -920,7 +920,7 @@ export function screen(flow: Flow): Screen {
             : roll.undated
               ? "Rollport could not read Photos on the iPhone."
               : roll.missed > 0
-                ? `${count(roll.missed)} ${roll.missed === 1 ? "edit or iCloud original" : "edits or iCloud originals"} could not be read.`
+                ? `${count(roll.missed)} ${roll.missed === 1 ? "edit, Live Photo video or iCloud original" : "edits, Live Photo videos or iCloud originals"} could not be read.`
                 : null
     const hidden =
         roll?.roll === "done" && !folder.takes.includes("hidden")

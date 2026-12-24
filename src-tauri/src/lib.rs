@@ -316,6 +316,7 @@ async fn start_import(app: AppHandle) {
         path,
         settings,
         media,
+        partners,
         cancel,
         about,
     }) = import
@@ -335,7 +336,7 @@ async fn start_import(app: AppHandle) {
     // copying for ever, everything is refused, and Stop reaches nothing.
     let run = guarded(spawn({
         let (app, path, udid) = (app.clone(), path.clone(), udid.clone());
-        async move { copy_all(&app, &udid, &path, media, settings, &cancel).await }
+        async move { copy_all(&app, &udid, &path, media, partners, settings, &cancel).await }
     }))
     .await;
 
